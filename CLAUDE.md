@@ -38,8 +38,7 @@ kernel の plain C 契約（型付き entry / MessagePack entry / kernel table�
 - **生成 gem は自己完結させる** — spinel の runtime を gem の `src/` に同梱する。consumer 側は spinel 不要。
 - **spinel の VM 非依存な仕事は spinel に任せる** — suppify は PicoRuby 向けの binding、C 契約、
   build 設定の受け渡しのみ持つ。ボード向け runtime 層は spinel の `lib/newlib`。
-- **spinelは常に1コミットへpinする**（`spinel.pin`）。pin 先は matz/spinel に `lib/newlib` を足した
-  fork（bash0C7/spinel）のコミット。追従は `spinel:latest` / `spinel:check_pin` /
+- **spinelは常に1コミットへpinする**（`spinel.pin`）。pin 先は matz/spinel のコミット。追従は `spinel:latest` / `spinel:check_pin` /
   `spinel:bump_pin`（`rakelib/spinel.rake`）で行う — `check_pin` は検証のみ、`bump_pin` は
   検証green時のみ `spinel.pin` を書く。手順は `spinel-tracking` skill（`.claude/skills/spinel-tracking/`）。
   downstream consumer への pin 伝播は consumer 側の責務。

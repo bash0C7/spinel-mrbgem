@@ -3,9 +3,9 @@ require "fileutils"
 require "open3"
 
 SUPPIFY_ROOT = File.expand_path("..", __dir__)
-SPINEL_REPO = "https://github.com/bash0C7/spinel"
+SPINEL_REPO = "https://github.com/matz/spinel"
 
-# Clones and builds bash0C7/spinel at +ref+, runs this repo's suite against it, and keeps the clone when it fails.
+# Clones and builds matz/spinel at +ref+, runs this repo's suite against it, and keeps the clone when it fails.
 #: (String) -> bool
 def verify_spinel_ref(ref)
   dir = Dir.mktmpdir("spinel-check-")

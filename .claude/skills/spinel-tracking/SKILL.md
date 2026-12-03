@@ -5,26 +5,24 @@ description: Use when checking whether suppify still tracks matz/spinel's curren
 
 # spinel-tracking: keep suppify verified against one spinel commit
 
-`spinel.pin` names the one commit of bash0C7/spinel suppify is verified against. The fork is
-matz/spinel plus `lib/newlib` on its `newlib-runtime-pr` branch. spinel is an external tool;
-`rakelib/spinel.rake` clones the fork into a temporary directory to verify a ref.
+`spinel.pin` names the one commit of matz/spinel suppify is verified against. spinel is an
+external tool; `rakelib/spinel.rake` clones it into a temporary directory to verify a ref.
 
 ## Rake tasks
 
 ```sh
 rake spinel:latest              # matz/spinel's master SHA
-rake spinel:check_pin[<ref>]    # clone bash0C7/spinel, build <ref>, run the suite with SPINEL set to it (default: spinel.pin)
+rake spinel:check_pin[<ref>]    # clone matz/spinel, build <ref>, run the suite with SPINEL set to it (default: spinel.pin)
 rake spinel:bump_pin[<ref>]     # check_pin[<ref>], then write spinel.pin when it passes
 ```
 
 ## Procedure
 
-1. **Compare** `rake spinel:latest` with the base of `newlib-runtime-pr` in the fork. When they match, tracking is current.
-2. **Rebase** `newlib-runtime-pr` onto matz/spinel's master and push it to the fork.
-3. **Verify** with `rake spinel:check_pin[<rebased sha>]`. A failing run keeps its clone and prints the path.
-4. **When green**, run `rake spinel:bump_pin[<rebased sha>]` and commit `spinel.pin`. The commit message
+1. **Compare** `rake spinel:latest` with `spinel.pin`. When they match, tracking is current.
+2. **Verify** with `rake spinel:check_pin[<latest sha>]`. A failing run keeps its clone and prints the path.
+3. **When green**, run `rake spinel:bump_pin[<latest sha>]` and commit `spinel.pin`. The commit message
    names the spinel ref and any change it took to reach green.
-5. **When red**, read the kept clone's actual output before changing code:
+4. **When red**, read the kept clone's actual output before changing code:
    - **A CLI flag or report line changed**: compare `spinel --help` and `spinel --print-build`
      with `Spinel#compile` and `Spinel#build_report` (`lib/suppify/spinel.rb`).
    - **An entry's C type is new**: compare the generated `<name>_spinel.h` with `TYPES`
@@ -34,8 +32,9 @@ rake spinel:bump_pin[<ref>]     # check_pin[<ref>], then write spinel.pin when i
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
      `SP_GC_ROOT`, `SP_STR_HDL`, `sp_str_from_bytes`, `sp_str_byte_len`, `<name>_spinel_try`)
      with the clone's `lib/spinel_rt.h`.
-   - **The newlib test fails**: fix `lib/newlib` on the fork's `newlib-runtime-pr` branch.
-   - Re-run `check_pin` after each fix until green, then do step 4.
+   - **The newlib test fails**: compare the clone's `lib/newlib` and `--print-build` with what
+     `Mrbgem` copies and archives; a defect in `lib/newlib` itself is fixed in matz/spinel.
+   - Re-run `check_pin` after each fix until green, then do step 3.
 
 ## Integration tests
 

@@ -31,9 +31,8 @@ time you have measured and found too slow.
 ## Requirements
 
 - Ruby 3.2 or later.
-- spinel from [bash0C7/spinel](https://github.com/bash0C7/spinel) at the commit in `spinel.pin`, built
-  (`make deps && make`). suppify finds it through `SPINEL` or `PATH`. The fork is matz/spinel
-  plus `lib/newlib`.
+- spinel from [matz/spinel](https://github.com/matz/spinel) at the commit in `spinel.pin`, built
+  (`make deps && make`). suppify finds it through `SPINEL` or `PATH`.
 
 ## Usage
 
@@ -269,5 +268,5 @@ The integration tests run when their tools are present:
 `rakelib/spinel.rake` tracks `spinel.pin`:
 
 - `rake spinel:latest` prints matz/spinel's master.
-- `rake spinel:check_pin[ref]` clones bash0C7/spinel at `ref` and runs the suite against it.
+- `rake spinel:check_pin[ref]` clones matz/spinel at `ref` and runs the suite against it.
 - `rake spinel:bump_pin[ref]` writes `ref` to `spinel.pin` after the suite passes.
