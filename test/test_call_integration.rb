@@ -38,7 +38,7 @@ class TestCallIntegration < Test::Unit::TestCase
     Dir.mktmpdir do |dir|
       gem = capture_output { Fixtures.calc_gem(dir) } && File.join(dir, "picoruby-calc")
       lib = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-      out, status = Open3.capture2e("cc", "-O1", "-w", "-I#{gem}/include", "-I#{gem}/src", "-DSP_ONE_STRING", "-DSP_INT_OVERFLOW_MODE_RAISE",
+      out, status = Open3.capture2e("cc", "-O1", "-w", "-I#{gem}/include", "-I#{gem}/src", "-DSP_INT_OVERFLOW_MODE_RAISE",
                                     Fixtures::CALL_HOST, *Fixtures.runtime_sources(gem), *lib, "-o", "#{dir}/host")
       assert status.success?, out
       out, = Open3.capture2e("#{dir}/host")

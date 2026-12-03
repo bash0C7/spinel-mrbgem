@@ -5,7 +5,7 @@ module Suppify
   module Mrbgem
     module_function
 
-    RUNTIME = %w[*.c *.h regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
+    RUNTIME = %w[*.c *.h *.inc regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
 
     # The instances a gem holds: one for the VM when +vm+, then one per worker. Worker k's entries
     # are `<name>_w<k>_*`; +table+ names worker 1's kernel table.
@@ -16,7 +16,8 @@ module Suppify
     end
 
     # Writes `picoruby-<name>/` under +out_dir+ and returns its path. A newlib library (docs/newlib.md
-    # in spinel) gets spinel's `newlib/` header layer in src/newlib.
+    # in spinel) gets spinel's `newlib/` layer in src/newlib, and its build archives the layer's
+    # stubs as lib/libspinel_newlib.a beside libmruby.a.
     # The first instance builds from src/ as the gem's own code; every other one compiles the same
     # runtime and kernel again and is sealed.
     #: (Library, String, ?license: String, ?vm: bool, ?workers: Integer, ?table: String?) -> String
@@ -116,6 +117,11 @@ module Suppify
         newlib = "\#{dir}/src/newlib"
         spec.cc.include_paths.unshift(newlib)
         spec.cc.flags << "-include \#{newlib}/sp_newlib_config.h"
+        stub = objfile("\#{build_dir}/newlib/sp_newlib")
+        file(stub => "\#{newlib}/sp_newlib.c") { |t| spec.cc.run t.name, t.prerequisites.first }
+        stubs = libfile("\#{build.build_dir}/lib/libspinel_newlib")
+        file(stubs => stub) { |t| build.archiver.run t.name, [stub] }
+        build.products << stubs
       RUBY
       link = ["libs = #{(lib.libs - ['crypt']).inspect}"]
       link << 'libs << "crypt" if !build.is_a?(MRuby::CrossBuild) && RUBY_PLATFORM.include?("linux")' unless lib.newlib

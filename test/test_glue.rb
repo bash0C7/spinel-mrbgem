@@ -2,7 +2,7 @@ require "test_helper"
 
 class TestGlue < Test::Unit::TestCase
   def lib = Fixtures.library([Fixtures.entry("add", "sp_int", "sp_int", "sp_int"),
-                              Fixtures.entry("greet", "const char *", "sp_String *"),
+                              Fixtures.entry("greet", "sp_String *", "sp_String *"),
                               Fixtures.entry("even?", "sp_bool", "sp_int", cname: "sp_Calc_s_even_p"),
                               Fixtures.entry("go", "void")])
 
@@ -28,7 +28,7 @@ class TestGlue < Test::Unit::TestCase
     assert_include c, %(#include "calc_spinel.h")
     assert_include c, "if (!calc_spinel_try(body, ctx, &cls, &msg)) return 0;"
     assert_include c, "sp_String * a0 = SP_STR_HDL(sp_str_from_bytes(c->s0, c->n0)); SP_GC_ROOT(a0);"
-    assert_include c, "c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;"
+    assert_include c, "c->ret = SP_STR_B(sp_Calc_s_greet(a0));\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;"
     assert_include c, "c->ret = sp_Calc_s_even_p(c->a0);"
     assert_include c, %({ "even?", calc_Calc_even_p_call, calc_Calc_even_p_signature, calc_init, calc_error_message },)
     assert_include c, %(return "(Integer) -> bool";)

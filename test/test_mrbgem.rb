@@ -6,10 +6,10 @@ class TestMrbgem < Test::Unit::TestCase
     @tmp = Dir.mktmpdir
     @rt = File.join(@tmp, "rt")
     {
-      "spinel_rt.h" => "rt", "sp_gc.c" => "gc",
+      "spinel_rt.h" => "rt", "sp_gc.c" => "gc", "sp_unicase_map.inc" => "map",
       "regexp/re_compile.c" => "#include <mruby.h>\n#include <mruby/string.h>\n#include <string.h>\n",
       "regexp/shim/mruby.h" => "shim", "regexp/shim/mruby/string.h" => %(#include "../mruby.h"\n),
-      "newlib/sp_newlib_config.h" => "config", "newlib/sys/mman.h" => "mman",
+      "newlib/sp_newlib_config.h" => "config", "newlib/sys/mman.h" => "mman", "newlib/sp_newlib.c" => "stubs",
       "spinel/runtime.h" => %(#include "sp_gc.h"\n#include <stdint.h>\n),
       "../packages/base64/sp_base64.c" => %(#include "spinel/runtime.h"\n),
     }.each do |f, body|
@@ -29,7 +29,8 @@ class TestMrbgem < Test::Unit::TestCase
     dir = Suppify::Mrbgem.write(@lib, @tmp)
     assert_equal File.join(@tmp, "picoruby-calc"), dir
     assert_equal %w[include/suppify/calc.h mrbgem.rake mrblib/calc.rb src/binding.c src/calc_glue.c src/calc_spinel.c src/calc_spinel.h
-                    src/mruby.h src/mruby/string.h src/re_compile.c src/sp_base64.c src/sp_gc.c src/spinel/runtime.h src/spinel_rt.h], files(dir)
+                    src/mruby.h src/mruby/string.h src/re_compile.c src/sp_base64.c src/sp_gc.c src/sp_unicase_map.inc src/spinel/runtime.h
+                    src/spinel_rt.h], files(dir)
     assert_equal "module Calc\nend\n", File.read(File.join(dir, "mrblib/calc.rb"))
   end
 
@@ -73,7 +74,7 @@ class TestMrbgem < Test::Unit::TestCase
     assert_include rake, %(MRuby::Gem::Specification.new("picoruby-calc"))
     assert_include rake, %(spec.license = "Apache-2.0")
     assert_include rake, %(other = SUPPIFY_GEMS[build.name] ||= spec.name)
-    assert_include rake, %(spec.cc.defines.concat(["SP_ONE_STRING", "BOARD=1"]))
+    assert_include rake, %(spec.cc.defines.concat(["SP_INT_OVERFLOW_MODE_RAISE", "BOARD=1"]))
     assert_include rake, %(spec.cc.include_paths.concat(["/opt/sdk/include"]))
     assert_include rake, %(spec.cc.flags.concat(["-ffp-contract=off"]))
     assert_include rake, %(build.linker.flags.concat(["-L/opt/sdk/lib"] - build.linker.flags))
@@ -83,16 +84,18 @@ class TestMrbgem < Test::Unit::TestCase
     assert_not_include rake, "newlib"
   end
 
-  def test_a_newlib_library_gets_spinel_s_header_layer
-    lib = @lib.with(newlib: true, defines: ["SP_ONE_STRING", "SP_NO_SIGNALS"])
+  def test_a_newlib_library_gets_spinel_s_newlib_layer_and_its_stub_archive
+    lib = @lib.with(newlib: true, defines: ["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT"])
     dir = Suppify::Mrbgem.write(lib, @tmp)
-    assert_equal %w[src/newlib/sp_newlib_config.h src/newlib/sys/mman.h], files(dir).grep(/newlib/)
+    assert_equal %w[src/newlib/sp_newlib.c src/newlib/sp_newlib_config.h src/newlib/sys/mman.h], files(dir).grep(/newlib/)
     rake = File.read(File.join(dir, "mrbgem.rake"))
-    assert_include rake, %(spec.cc.defines.concat(["SP_ONE_STRING", "SP_NO_SIGNALS", "BOARD=1"]))
+    assert_include rake, %(spec.cc.defines.concat(["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT", "BOARD=1"]))
     assert_include rake, %(spec.cc.include_paths.unshift(newlib)\n)
     assert_include rake, %(spec.cc.flags << "-include \#{newlib}/sp_newlib_config.h")
+    assert_include rake, %(file(stub => "\#{newlib}/sp_newlib.c") { |t| spec.cc.run t.name, t.prerequisites.first })
+    assert_include rake, %(stubs = libfile("\#{build.build_dir}/lib/libspinel_newlib"))
+    assert_include rake, %(build.products << stubs)
     assert_not_include rake, "src\""
-    assert_not_include rake, "sp_newlib.c"
     assert_not_include rake, "crypt"
   end
 

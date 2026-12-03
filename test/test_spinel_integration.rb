@@ -12,10 +12,10 @@ class TestSpinelIntegration < Test::Unit::TestCase
     assert_equal({
       "Calc.add" => ["Calc_add", "sp_int", %w[sp_int sp_int]],
       "Calc.half" => ["Calc_half", "sp_float", %w[sp_float]],
-      "Calc.greet" => ["Calc_greet", "const char *", ["sp_String *"]],
+      "Calc.greet" => ["Calc_greet", "sp_String *", ["sp_String *"]],
       "Calc.even?" => ["Calc_even_p", "sp_bool", %w[sp_int]],
       "Calc.check" => ["Calc_check", "sp_int", %w[sp_int]],
-      "Calc.nully" => ["Calc_nully", "const char *", []],
+      "Calc.nully" => ["Calc_nully", "sp_String *", []],
       "Calc.blen" => ["Calc_blen", "sp_int", ["sp_String *"]],
       "Calc.ignore" => ["Calc_ignore", "void", %w[sp_int]],
       "Calc.slot" => ["Calc_slot", "sp_ofloat", %w[sp_int]],
@@ -24,7 +24,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
     assert_include lib.kernel_h, "void calc_spinel(void);"
     assert_not_include lib.kernel_c, "int main("
     assert File.exist?(File.join(lib.runtime_dir, "spinel_rt.h"))
-    assert_include lib.defines, "SP_ONE_STRING"
+    assert_include lib.defines, "SP_INT_OVERFLOW_MODE_RAISE"
   end
 
   def test_carries_a_kernel_s_c_dependencies
@@ -42,10 +42,11 @@ class TestSpinelIntegration < Test::Unit::TestCase
     board = @spinel.compile(Fixtures::CALC, Fixtures::CALC_ENTRIES, name: "calc", cc: "arm-none-eabi-gcc")
     assert_equal [false, true], [host.newlib, board.newlib]
     assert File.directory?(File.join(board.runtime_dir, "newlib"))
-    assert_include board.defines, "SP_NO_SIGNALS"
-    assert_include board.defines, "SP_NO_TERMIOS"
-    assert_not_include host.defines, "SP_NO_SIGNALS"
+    assert File.file?(File.join(board.runtime_dir, "newlib", "sp_newlib.c"))
+    assert_include board.defines, "SP_NO_DIRENT"
+    assert_not_include host.defines, "SP_NO_DIRENT"
     assert_equal ["-ffp-contract=off"], board.cflags
+    assert_equal ["m"], board.libs
   end
 
   def test_an_entry_the_kernel_does_not_define_fails

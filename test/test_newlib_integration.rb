@@ -13,13 +13,16 @@ class TestNewlibIntegration < Test::Unit::TestCase
       flags = [*ARCH, "-O2", "-ffunction-sections", "-fdata-sections", "-Werror=implicit-function-declaration",
                "-include", "#{newlib}/sp_newlib_config.h", "-I#{newlib}", "-I#{gem}/include", "-I#{gem}/src",
                *lib.defines.map { "-D#{_1}" }, *lib.cflags]
-      objs = [Fixtures::CALL_HOST, *Fixtures.runtime_sources(gem)].each_with_index.map do |src, i|
+      objs = [Fixtures::CALL_HOST, *Fixtures.runtime_sources(gem), "#{newlib}/sp_newlib.c"].each_with_index.map do |src, i|
         obj = File.join(dir, "#{i}.o")
         out, status = Open3.capture2e("arm-none-eabi-gcc", "-c", *flags, src, "-o", obj)
         assert status.success?, "#{src}:\n#{out}"
         obj
       end
-      out, status = Open3.capture2e("arm-none-eabi-gcc", *ARCH, "--specs=rdimon.specs", "-Wl,--gc-sections", *objs, "-lm", "-o", "#{dir}/host.elf")
+      stubs = File.join(dir, "libspinel_newlib.a")
+      out, status = Open3.capture2e("arm-none-eabi-ar", "rcs", stubs, objs.pop)
+      assert status.success?, out
+      out, status = Open3.capture2e("arm-none-eabi-gcc", *ARCH, "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-Wl,--gc-sections", *objs, "-lc", "-lm", stubs, "-o", "#{dir}/host.elf")
       assert status.success?, out
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
       out, = Open3.capture2e("qemu-arm", "#{dir}/host.elf")

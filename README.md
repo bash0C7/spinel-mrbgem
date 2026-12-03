@@ -233,10 +233,21 @@ ruby suppify.rb kernel.rb Calc.add -o calc --cc arm-none-eabi-gcc
 The gem's build then:
 
 - puts `src/newlib` first on the include path;
-- defines what `--print-build` reports (`SP_NO_SIGNALS`, `SP_NO_TERMIOS`, ...);
-- force-includes `sp_newlib_config.h`, which sizes the runtime's tables and first GC triggers for a small heap.
+- defines what `--print-build` reports (`SP_NO_DIRENT` where the compiler has no `<dirent.h>`);
+- force-includes `sp_newlib_config.h`, which turns off signal handlers and sizes the runtime's tables and
+  first GC trigger for a small heap;
+- archives spinel's stubs for the calls newlib leaves to the board as `lib/libspinel_newlib.a`, beside
+  `libmruby.a`.
 
-spinel's `docs/newlib.md` describes the settings and how to override them.
+The firmware links `libspinel_newlib.a` after `libmruby.a`, the C library and every library of the
+board or its SDK:
+
+```sh
+arm-none-eabi-gcc ... main.c build/board/lib/libmruby.a -lc -lm build/board/lib/libspinel_newlib.a
+```
+
+In an ESP-IDF project, append it to `CMAKE_CXX_STANDARD_LIBRARIES` in the project's `CMakeLists.txt`.
+spinel's `docs/newlib.md` describes the settings, the stubs and how to override them.
 
 ## Development
 

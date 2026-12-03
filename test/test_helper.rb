@@ -14,7 +14,7 @@ module Fixtures
 
   def library(entries, runtime_dir: "/rt", cflags: [], libs: ["m", "crypt"], ldflags: [], sources: [], newlib: false) =
     Suppify::Library.new(name: "calc", kernel_c: "/* kernel */\n", kernel_h: "/* header */\n", entries:,
-                         runtime_dir:, defines: ["SP_ONE_STRING"], cflags:, libs:, ldflags:, sources:, newlib:)
+                         runtime_dir:, defines: ["SP_INT_OVERFLOW_MODE_RAISE"], cflags:, libs:, ldflags:, sources:, newlib:)
 
   def which(cmd) = ENV["PATH"].split(File::PATH_SEPARATOR).map { File.join(_1, cmd) }.find { File.executable?(_1) }.to_s
 
