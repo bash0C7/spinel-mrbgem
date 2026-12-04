@@ -5,14 +5,16 @@ require "open3"
 SUPPIFY_ROOT = File.expand_path("..", __dir__)
 SPINEL_REPO = "https://github.com/matz/spinel"
 
-# Clones and builds matz/spinel at +ref+, runs this repo's suite against it, and keeps the clone when it fails.
+# Fetches +ref+ from matz/spinel as CI does, builds it, runs this repo's suite against it, and keeps the
+# clone when it fails.
 #: (String) -> bool
 def verify_spinel_ref(ref)
   dir = Dir.mktmpdir("spinel-check-")
   spinel_dir = File.join(dir, "spinel")
   steps = [
-    ["git", "clone", SPINEL_REPO, spinel_dir],
-    ["git", "-C", spinel_dir, "checkout", ref],
+    ["git", "init", "-q", spinel_dir],
+    ["git", "-C", spinel_dir, "fetch", "-q", "--depth", "1", SPINEL_REPO, ref],
+    ["git", "-C", spinel_dir, "checkout", "-q", "FETCH_HEAD"],
     ["make", "-C", spinel_dir, "deps"],
     ["make", "-C", spinel_dir],
   ]
