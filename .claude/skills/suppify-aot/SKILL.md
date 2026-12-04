@@ -47,11 +47,12 @@ A firmware links one suppify gem, so all of its kernels go into this one file.
 ## 3. Generate the gem
 
 ```sh
-SPINEL=/path/to/spinel ruby /path/to/suppify/suppify.rb kernel.rb Mykernel.run -o mykernel -d build [--cc <board's gcc>]
+SPINEL=/path/to/spinel ruby /path/to/suppify/suppify.rb kernel.rb Mykernel.run -o mykernel -d build
 ```
 
-Pass the board's compiler as `--cc` for a board whose C library is newlib. Edit `kernel.rb` and regenerate;
-the generated files stay untouched.
+The gem generates its C when the firmware is built, with that build's C compiler, so the firmware
+build also finds spinel through `SPINEL` or `PATH`. Edit `kernel.rb` and regenerate; the generated
+files stay untouched.
 
 ## 4. Wire the switch
 

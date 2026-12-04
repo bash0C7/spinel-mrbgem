@@ -1,7 +1,7 @@
 # CLAUDE.md — suppify
 
 suppify = spinel のライブラリ出力（`--ext-init` / `--ext-entry`）で compile した Ruby kernel を、
-自己完結した PicoRuby mrbgem（mruby VM / mruby/c VM 両対応）に包む外部ツール。
+PicoRuby mrbgem（mruby VM / mruby/c VM 両対応）に包む外部ツール。
 kernel の plain C 契約（型付き entry / MessagePack entry / kernel table）も同じ gem に入る。
 使い方と picoruby-aot との使い分けは `README.md`。
 
@@ -10,7 +10,7 @@ kernel の plain C 契約（型付き entry / MessagePack entry / kernel table�
 - `lib/suppify/spinel.rb` — spinel を呼び、`Entry` / `Library` を組み立てる
 - `lib/suppify/glue.rb` — C 契約: 公開 header（`include/suppify/<n>.h`）と glue TU
 - `lib/suppify/binding.rb` — mruby / mruby/c の module method（`binding.c`）
-- `lib/suppify/mrbgem.rb` — gem ディレクトリと `mrbgem.rake` の書き出し、runtime の同梱、呼び手ごとのインスタンス
+- `lib/suppify/mrbgem.rb` — gem ディレクトリと `mrbgem.rake` の書き出し、build 時の C 生成（runtime の同梱を含む）と build 設定、呼び手ごとのインスタンス
 - `lib/suppify/cli.rb` — コマンドライン
 
 テストも同じ区切り（`test/test_{glue,binding,mrbgem,cli}.rb` + `test/test_*_integration.rb`）。
@@ -35,7 +35,7 @@ kernel の plain C 契約（型付き entry / MessagePack entry / kernel table�
 - **spinel への依存は「外部ツール参照」に限る** — git submodule / vendoring / subtree は禁止。
   spinel バイナリは `SPINEL` / `PATH` で発見し、runtime の場所は `spinel --print-build` から得る。
   spinel ソースはテスト時の ephemeral な pinned clone でのみ用意する。
-- **生成 gem は自己完結させる** — spinel の runtime を gem の `src/` に同梱する。consumer 側は spinel 不要。
+- **gem は kernel と suppify を同梱し、build のときに spinel（`SPINEL` / `PATH`）でその build の C compiler 向けに生成する** — spinel の出力は target ごとに違い、target が分かるのは build のときだけ。
 - **spinel の VM 非依存な仕事は spinel に任せる** — suppify は PicoRuby 向けの binding、C 契約、
   build 設定の受け渡しのみ持つ。ボード向け runtime 層は spinel の `lib/newlib`。
 - **spinelは常に1コミットへpinする**（`spinel.pin`）。pin 先は matz/spinel のコミット。追従は `spinel:latest` / `spinel:check_pin` /

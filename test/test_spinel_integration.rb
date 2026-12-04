@@ -53,11 +53,29 @@ class TestSpinelIntegration < Test::Unit::TestCase
     assert_raise(Suppify::Error) { @spinel.compile(Fixtures::CALC, %w[Calc.nope], name: "calc") }
   end
 
-  def test_cli_writes_a_gem_with_every_entry_registered
+  def test_lists_the_files_a_kernel_loads
+    native = File.expand_path("fixtures/native.rb", __dir__)
+    files = @spinel.load_files(native)
+    assert_equal native, files.first
+    assert_equal ["base64.rb"], files.drop(1).map { File.basename(_1) }
+  end
+
+  def test_cli_writes_a_gem_that_holds_the_kernel_and_generates_at_build_time
     Dir.mktmpdir do |dir|
       out, = capture_output { Fixtures.calc_gem(dir) }
       assert_equal "wrote #{dir}/picoruby-calc (10 entries)\n", out
-      binding_c = File.read(File.join(dir, "picoruby-calc/src/binding.c"))
+      gem = File.join(dir, "picoruby-calc")
+      assert_equal File.read(Fixtures::CALC), File.read(File.join(gem, "kernel/calc.rb"))
+      assert File.file?(File.join(gem, "suppify/suppify.rb"))
+      assert_empty Dir[File.join(gem, "src", "*")]
+    end
+  end
+
+  def test_generates_a_binding_with_every_entry_registered
+    Dir.mktmpdir do |dir|
+      _, lib = Fixtures.calc_tree(dir)
+      binding_c = File.read(File.join(dir, "gen/src/binding.c"))
+      assert_equal 10, lib.entries.length
       assert_include binding_c, %(mrb_define_class_method(mrb, m0, "even?", sx_Calc_even_p, MRB_ARGS_REQ(1));)
       assert_include binding_c, %(mrbc_define_method(vm, m0, "even?", sx_Calc_even_p);)
     end

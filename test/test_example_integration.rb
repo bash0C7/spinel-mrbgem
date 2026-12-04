@@ -47,9 +47,10 @@ class TestExampleIntegration < Test::Unit::TestCase
         out, = Open3.capture2e("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
         assert_equal PROG_OUT, out
         next unless vm == :mruby
-        assert_sealed("nm", "#{dir}/build/host/mrbgems/picoruby-acc/instances/acc_w1.o", gem, RUBY_PLATFORM.include?("darwin") ? "_" : "")
+        built = "#{dir}/build/host/mrbgems/picoruby-acc"
+        assert_sealed("nm", "#{built}/instances/acc_w1.o", built, RUBY_PLATFORM.include?("darwin") ? "_" : "")
         libs = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-        link("cc", "-O1", "-pthread", "-DEXAMPLE_THREADS", "-I#{gem}/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs, "-o", "#{dir}/main")
+        link("cc", "-O1", "-pthread", "-DEXAMPLE_THREADS", "-I#{built}/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs, "-o", "#{dir}/main")
         assert_runs(["#{dir}/main"])
       end
     end
@@ -58,7 +59,7 @@ class TestExampleIntegration < Test::Unit::TestCase
   def test_the_example_runs_on_a_newlib_board
     omit("arm-none-eabi-gcc is required") if Fixtures.which("arm-none-eabi-gcc").empty?
     Dir.mktmpdir do |dir|
-      gem = generate(dir, "--cc", "arm-none-eabi-gcc")
+      gem = generate(dir)
       build(dir, <<~RB)
         MRuby::CrossBuild.new("board") do |conf|
           conf.toolchain("gcc")
@@ -72,19 +73,20 @@ class TestExampleIntegration < Test::Unit::TestCase
           conf.gem gemdir: #{gem.inspect}
         end
       RB
-      assert_sealed("arm-none-eabi-nm", "#{dir}/build/board/mrbgems/picoruby-acc/instances/acc_w1.o", gem, "")
-      link("arm-none-eabi-gcc", *BOARD, "-Wl,--gc-sections", "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-I#{gem}/include", "#{EXAMPLE}/main.c",
-           "#{dir}/build/board/lib/libmruby.a", "-lc", "-lm", "#{dir}/build/board/lib/libspinel_newlib.a", "-o", "#{dir}/main.elf")
+      built = "#{dir}/build/board/mrbgems/picoruby-acc"
+      assert_sealed("arm-none-eabi-nm", "#{built}/instances/acc_w1.o", built, "")
+      link("arm-none-eabi-gcc", *BOARD, "-Wl,--gc-sections", "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-I#{built}/gen/include", "#{EXAMPLE}/main.c",
+           "#{dir}/build/board/lib/libmruby.a", "-lc", "-lm", "-o", "#{dir}/main.elf")
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
       assert_runs(["qemu-arm", "#{dir}/main.elf"])
     end
   end
 
-  # Writes the example's gem, with a VM instance and one sealed worker instance, into +dir+.
-  #: (String, *String) -> String
-  def generate(dir, *flags)
+  # Writes the example's gem, which builds a VM instance and one sealed worker instance, into +dir+.
+  #: (String) -> String
+  def generate(dir)
     capture_output do
-      Suppify::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir, "--workers", "1", *flags],
+      Suppify::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir, "--workers", "1"],
                        spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
     end
     File.join(dir, "picoruby-acc")
@@ -106,9 +108,9 @@ class TestExampleIntegration < Test::Unit::TestCase
 
   # The sealed worker object defines no global beyond its exports file.
   #: (String, String, String, String) -> void
-  def assert_sealed(nm, object, gem, prefix)
+  def assert_sealed(nm, object, built, prefix)
     out, = Open3.capture2e(nm, "-g", "--defined-only", object)
-    exports = File.readlines("#{gem}/src/instances/acc_w1.exports", chomp: true)
+    exports = File.readlines("#{built}/gen/src/instances/acc_w1.exports", chomp: true)
     assert_equal exports.sort, out.lines.map { _1.split[-1].delete_prefix(prefix) }.sort
   end
 

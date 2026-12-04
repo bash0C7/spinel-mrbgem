@@ -1,9 +1,12 @@
 require "fileutils"
+require "tmpdir"
 
 module Suppify
-  # Writes a Library as a self-contained PicoRuby mrbgem directory.
+  # Writes the PicoRuby mrbgem directory of a kernel and generates its C when the gem is built.
   module Mrbgem
     module_function
+
+    GEMS = {}
 
     RUNTIME = %w[*.c *.h *.inc regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
 
@@ -15,37 +18,150 @@ module Suppify
       list + (1..workers).map { |k| Instance.new(api: "#{name}_w#{k}", table: (k == 1 && table) || "#{name}_w#{k}_kernels") }
     end
 
-    # Writes `picoruby-<name>/` under +out_dir+ and returns its path. A newlib library (docs/newlib.md
-    # in spinel) gets spinel's `newlib/` layer in src/newlib, and its build archives the layer's
-    # stubs as lib/libspinel_newlib.a beside libmruby.a.
-    # The first instance builds from src/ as the gem's own code; every other one compiles the same
-    # runtime and kernel again and is sealed.
-    #: (Library, String, ?license: String, ?vm: bool, ?workers: Integer, ?table: String?) -> String
-    def write(lib, out_dir, license: "MIT", vm: true, workers: 0, table: nil)
-      primary, *sealed = instances(lib.name, vm:, workers:, table:)
-      raise Error, "a gem with no VM methods needs a worker" unless primary
-      dir = File.join(out_dir, "picoruby-#{lib.name}")
-      src = File.join(dir, "src")
+    # Writes `picoruby-<name>/` for +lib+, compiled from +kernel+, under +out_dir+ and returns its path.
+    # The gem holds the kernel's files, a copy of suppify, an empty `src/.keep` and an mrbgem.rake that
+    # generates and builds the C for each build.
+    #: (Library, String, String, ?license: String, ?vm: bool, ?workers: Integer, ?table: String?, ?spinel: Spinel) -> String
+    def write(lib, kernel, out_dir, license: "MIT", vm: true, workers: 0, table: nil, spinel: Spinel.new)
+      name = lib.name
+      raise Error, "a gem with no VM methods needs a worker" unless instances(name, vm:, workers:, table:).first
+      dir = File.join(out_dir, "picoruby-#{name}")
       FileUtils.rm_rf(dir)
-      FileUtils.mkdir_p([File.join(src, "mruby"), File.join(src, "spinel"), File.join(src, "instances"), File.join(dir, "include", "suppify")])
-      vendor_runtime(lib.runtime_dir, src)
-      vendor_newlib(lib.runtime_dir, File.join(src, "newlib")) if lib.newlib
-      lib.sources.each { |f| FileUtils.cp(f, src) }
-      File.write(File.join(src, "#{lib.name}_spinel.c"), lib.kernel_c)
-      File.write(File.join(src, "#{lib.name}_spinel.h"), lib.kernel_h)
-      File.write(File.join(src, "#{lib.name}_glue.c"), Glue.source(lib, primary))
-      sealed.each do |inst|
-        File.write(File.join(src, "instances", "#{inst.api}_glue.c"), Glue.source(lib, inst))
-        File.write(File.join(src, "instances", "#{inst.api}.exports"), Glue.exports(lib, inst).join("\n") + "\n")
-      end
-      File.write(File.join(src, "binding.c"), vm ? Binding.render(lib) : Binding.stubs(lib))
-      File.write(File.join(dir, "include", "suppify", "#{lib.name}.h"), Glue.header(lib, [primary, *sealed]))
+      kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"))
+      vendor_suppify(File.join(dir, "suppify"))
+      FileUtils.mkdir_p(File.join(dir, "src"))
+      FileUtils.touch(File.join(dir, "src", ".keep"))
       if vm
         FileUtils.mkdir_p(File.join(dir, "mrblib"))
-        File.write(File.join(dir, "mrblib", "#{lib.name}.rb"), lib.entries.map(&:mod).uniq.map { "module #{_1}\nend\n" }.join)
+        File.write(File.join(dir, "mrblib", "#{name}.rb"), lib.entries.map(&:mod).uniq.map { "module #{_1}\nend\n" }.join)
       end
-      File.write(File.join(dir, "mrbgem.rake"), rake(lib, license, sealed))
+      entries = lib.entries.map { "#{_1.mod}.#{_1.name}" }
+      File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, vm, workers, table))
       dir
+    end
+
+    # Generates the library's C into +dir+: the runtime, the kernel, the glue and binding.c, each sealed
+    # instance's glue and exports, and the public header. A file is rewritten only when its bytes differ
+    # and a file no longer generated is removed. A newlib library gets spinel's `newlib/` layer in
+    # src/newlib. The first instance builds from src/ as the gem's own code; every other
+    # one compiles the same runtime and kernel again and is sealed, and generate returns those.
+    #: (Library, String, vm: bool, workers: Integer, table: String?) -> Array[Instance]
+    def generate(lib, dir, vm:, workers:, table:)
+      primary, *sealed = instances(lib.name, vm:, workers:, table:)
+      raise Error, "a gem with no VM methods needs a worker" unless primary
+      Dir.mktmpdir do |tmp|
+        src = File.join(tmp, "src")
+        FileUtils.mkdir_p([File.join(src, "mruby"), File.join(src, "spinel"), File.join(src, "instances"), File.join(tmp, "include", "suppify")])
+        vendor_runtime(lib.runtime_dir, src)
+        vendor_newlib(lib.runtime_dir, File.join(src, "newlib")) if lib.newlib
+        lib.sources.each { |f| FileUtils.cp(f, src) }
+        File.write(File.join(src, "#{lib.name}_spinel.c"), lib.kernel_c)
+        File.write(File.join(src, "#{lib.name}_spinel.h"), lib.kernel_h)
+        File.write(File.join(src, "#{lib.name}_glue.c"), Glue.source(lib, primary))
+        sealed.each do |inst|
+          File.write(File.join(src, "instances", "#{inst.api}_glue.c"), Glue.source(lib, inst))
+          File.write(File.join(src, "instances", "#{inst.api}.exports"), Glue.exports(lib, inst).join("\n") + "\n")
+        end
+        File.write(File.join(src, "binding.c"), vm ? Binding.render(lib) : Binding.stubs(lib))
+        File.write(File.join(tmp, "include", "suppify", "#{lib.name}.h"), Glue.header(lib, [primary, *sealed]))
+        sync(tmp, dir)
+      end
+      sealed
+    end
+
+    # Makes +to+ hold the files of +from+: a file is copied when it is new or its bytes differ, and a
+    # file +from+ lacks is deleted.
+    #: (String, String) -> void
+    def sync(from, to)
+      files = ->(root) { Dir.glob("**/*", base: root).select { File.file?(File.join(root, _1)) } }
+      fresh = files.(from)
+      (files.(to) - fresh).each { File.delete(File.join(to, _1)) }
+      fresh.each do |file|
+        target = File.join(to, file)
+        next if File.file?(target) && FileUtils.identical?(File.join(from, file), target)
+        FileUtils.mkdir_p(File.dirname(target))
+        FileUtils.cp(File.join(from, file), target)
+      end
+    end
+
+    # Copies to +dest+, at the same path relative to the kernel's directory, each file spinel loads for
+    # +kernel+ and each directory under the kernel's directory that +lib+'s `-I` and `-L` flags name, and
+    # returns the copy of +kernel+. A loaded file outside the kernel's directory must belong to spinel's
+    # own install.
+    #: (Spinel, Library, String, String) -> String
+    def vendor_kernel(spinel, lib, kernel, dest)
+      base = "#{File.dirname(File.expand_path(kernel))}/"
+      root = "#{File.expand_path("..", lib.runtime_dir)}/"
+      spinel.load_files(kernel).each do |file|
+        next if !file.start_with?(base) && file.start_with?(root)
+        raise Error, "#{file} is loaded from outside the kernel's directory #{base} and spinel's own files" unless file.start_with?(base)
+        target = File.join(dest, file.delete_prefix(base))
+        FileUtils.mkdir_p(File.dirname(target))
+        FileUtils.cp(file, target)
+      end
+      paths = (lib.cflags + lib.ldflags).filter_map { _1[/\A-[IL](.+)/, 1] }.map { File.expand_path(_1) }
+      paths.select { "#{_1}/".start_with?(base) && File.directory?(_1) }.each do |path|
+        target = File.join(dest, "#{path}/".delete_prefix(base))
+        FileUtils.mkdir_p(target)
+        FileUtils.cp_r("#{path}/.", target)
+      end
+      File.join(dest, File.basename(kernel))
+    end
+
+    # Copies suppify's lib directory to +dest+.
+    #: (String) -> void
+    def vendor_suppify(dest)
+      lib = File.expand_path("..", __dir__)
+      FileUtils.mkdir_p(File.join(dest, "suppify"))
+      FileUtils.cp(File.join(lib, "suppify.rb"), dest)
+      FileUtils.cp(Dir[File.join(lib, "suppify", "*.rb")], File.join(dest, "suppify"))
+    end
+
+    # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
+    # C into the build directory, and adds the build settings, the objects and the sealed instances to +spec+.
+    #: (untyped, kernel: String, entries: Array[String], name: String, vm: bool, workers: Integer, table: String?, ?spinel: Spinel) -> void
+    def setup(spec, kernel:, entries:, name:, vm:, workers:, table:, spinel: Spinel.new)
+      build = spec.build
+      other = GEMS[build.name] ||= spec.name
+      raise Error, "#{other} and #{spec.name} are both suppify gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
+      lib = spinel.compile(kernel, entries, name:, cc: build.cc.command)
+      gen = File.join(spec.build_dir, "gen")
+      sealed = generate(lib, gen, vm:, workers:, table:)
+      configure(spec, lib, gen)
+      sources = Dir[File.join(gen, "src", "*.c")].sort
+      sources.each do |source|
+        obj = spec.objfile(File.join(spec.build_dir, "gen/src", File.basename(source, ".c")))
+        Rake::FileTask.define_task(obj => source) { spec.cc.run obj, source }
+        spec.objs << obj
+      end
+      seal(spec, lib, gen, sealed, sources)
+    end
+
+    # Applies the library's defines, include paths, flags, libraries and linker flags to +spec+ and
+    # its build, and for a newlib library the `newlib/` layer and the stub archive
+    # `lib/libspinel_newlib.a` beside libmruby.a.
+    #: (untyped, Library, String) -> void
+    def configure(spec, lib, gen)
+      build = spec.build
+      spec.cc.defines.concat(lib.defines + lib.cflags.grep(/\A-D/).map { _1.delete_prefix("-D") })
+      spec.cc.include_paths.concat(lib.cflags.grep(/\A-I/).map { _1.delete_prefix("-I") })
+      spec.cc.include_paths.concat(["#{gen}/src", "#{gen}/include"])
+      spec.cc.flags.concat(lib.cflags.grep_v(/\A-[ID]/))
+      if lib.newlib
+        newlib = "#{gen}/src/newlib"
+        spec.cc.include_paths.unshift(newlib)
+        spec.cc.flags << "-include #{newlib}/sp_newlib_config.h"
+        stub = spec.objfile("#{spec.build_dir}/newlib/sp_newlib")
+        Rake::FileTask.define_task(stub => "#{newlib}/sp_newlib.c") { |t| spec.cc.run t.name, t.prerequisites.first }
+        stubs = spec.libfile("#{build.build_dir}/lib/libspinel_newlib")
+        Rake::FileTask.define_task(stubs => stub) { |t| build.archiver.run t.name, [stub] }
+        build.products << stubs
+      end
+      libs = lib.libs - ["crypt"]
+      libs << "crypt" if !lib.newlib && !build.is_a?(MRuby::CrossBuild) && RUBY_PLATFORM.include?("linux")
+      build.linker.libraries.concat(libs - build.linker.libraries)
+      build.linker.flags.concat(lib.ldflags - build.linker.flags) unless lib.ldflags.empty?
+      spec.export_include_paths << "#{gen}/include"
     end
 
     # Copies the runtime flat into +src+ and the regexp engine's mruby shim into src/mruby/, with the
@@ -75,70 +191,52 @@ module Suppify
       FileUtils.cp_r(from, dest)
     end
 
-    # The rake lines that build each sealed instance: the gem's runtime and kernel sources and the
+    # Adds the objects of each sealed instance to +spec+: the gem's runtime and kernel sources and the
     # instance's glue, compiled into build_dir/instances/<api>/ without common symbols, linked into
     # one relocatable object, with every symbol but the instance's exports made local.
-    #: (Library, Array[Instance]) -> String
-    def sealing(lib, sealed)
-      return "" if sealed.empty?
-      <<~RUBY
-        shared = Dir["\#{dir}/src/*.c"] - ["\#{dir}/src/binding.c", "\#{dir}/src/#{lib.name}_glue.c"]
-        seal = lambda do |out, objs, exports|
-          *wrapper, cc = build.cc.command.split
-          if `\#{cc} -dumpmachine`.include?("apple")
-            File.write("\#{out}.exports", File.readlines(exports, chomp: true).map { "_\#{_1}" }.join("\\n"))
-            sh(*wrapper, cc, "-r", "-nostdlib", "-Wl,-exported_symbols_list,\#{out}.exports", "-o", out, *objs)
-          else
-            sh(*wrapper, cc, "-r", "-nostdlib", "-o", "\#{out}.r", *objs)
-            sh(cc.sub(/(gcc|clang|cc)(-[\\d.]+)?\\z/, "objcopy"), "--keep-global-symbols=\#{exports}", "\#{out}.r", out)
-          end
+    #: (untyped, Library, String, Array[Instance], Array[String]) -> void
+    def seal(spec, lib, gen, sealed, sources)
+      return if sealed.empty?
+      shared = sources - ["#{gen}/src/binding.c", "#{gen}/src/#{lib.name}_glue.c"]
+      linker = lambda do |out, objs, exports|
+        *wrapper, cc = spec.build.cc.command.split
+        if `#{cc} -dumpmachine`.include?("apple")
+          File.write("#{out}.exports", File.readlines(exports, chomp: true).map { "_#{_1}" }.join("\n"))
+          Rake::FileUtilsExt.sh(*wrapper, cc, "-r", "-nostdlib", "-Wl,-exported_symbols_list,#{out}.exports", "-o", out, *objs)
+        else
+          Rake::FileUtilsExt.sh(*wrapper, cc, "-r", "-nostdlib", "-o", "#{out}.r", *objs)
+          Rake::FileUtilsExt.sh(cc.sub(/(gcc|clang|cc)(-[\d.]+)?\z/, "objcopy"), "--keep-global-symbols=#{exports}", "#{out}.r", out)
         end
-        #{sealed.map(&:api).inspect}.each do |api|
-          glue = "\#{dir}/src/instances/\#{api}_glue.c"
-          objs = [*shared, glue].map do |source|
-            obj = objfile("\#{build_dir}/instances/\#{api}/\#{File.basename(source, ".c")}")
-            first = objfile("\#{build_dir}/src/\#{source == glue ? "#{lib.name}_glue" : File.basename(source, ".c")}")
-            file(obj => [source, first]) { spec.cc.run obj, source, [], source == glue ? ["\#{dir}/src"] : [], ["-fno-common"] }
-            obj
+      end
+      sealed.map(&:api).each do |api|
+        glue = "#{gen}/src/instances/#{api}_glue.c"
+        objs = [*shared, glue].map do |source|
+          obj = spec.objfile("#{spec.build_dir}/instances/#{api}/#{File.basename(source, ".c")}")
+          first = spec.objfile("#{spec.build_dir}/gen/src/#{source == glue ? "#{lib.name}_glue" : File.basename(source, ".c")}")
+          Rake::FileTask.define_task(obj => [source, first]) do
+            spec.cc.run obj, source, [], source == glue ? ["#{gen}/src"] : [], ["-fno-common"]
           end
-          sealed = objfile("\#{build_dir}/instances/\#{api}")
-          file(sealed => objs) { |t| seal.(t.name, objs, "\#{dir}/src/instances/\#{api}.exports") }
-          spec.objs << sealed
+          obj
         end
-      RUBY
+        out = spec.objfile("#{spec.build_dir}/instances/#{api}")
+        Rake::FileTask.define_task(out => objs) { |t| linker.(t.name, objs, "#{gen}/src/instances/#{api}.exports") }
+        spec.objs << out
+      end
     end
 
-    #: (Library, String, Array[Instance]) -> String
-    def rake(lib, license, sealed)
-      includes = lib.cflags.grep(/\A-I/).map { _1.delete_prefix("-I") }
-      defines = lib.defines + lib.cflags.grep(/\A-D/).map { _1.delete_prefix("-D") }
-      flags = lib.cflags.grep_v(/\A-[ID]/)
-      board = <<~RUBY if lib.newlib
-        newlib = "\#{dir}/src/newlib"
-        spec.cc.include_paths.unshift(newlib)
-        spec.cc.flags << "-include \#{newlib}/sp_newlib_config.h"
-        stub = objfile("\#{build_dir}/newlib/sp_newlib")
-        file(stub => "\#{newlib}/sp_newlib.c") { |t| spec.cc.run t.name, t.prerequisites.first }
-        stubs = libfile("\#{build.build_dir}/lib/libspinel_newlib")
-        file(stubs => stub) { |t| build.archiver.run t.name, [stub] }
-        build.products << stubs
-      RUBY
-      link = ["libs = #{(lib.libs - ['crypt']).inspect}"]
-      link << 'libs << "crypt" if !build.is_a?(MRuby::CrossBuild) && RUBY_PLATFORM.include?("linux")' unless lib.newlib
-      link << "build.linker.libraries.concat(libs - build.linker.libraries)"
-      link << "build.linker.flags.concat(#{lib.ldflags.inspect} - build.linker.flags)" unless lib.ldflags.empty?
+    # The mrbgem.rake that loads the gem's copy of suppify and has +setup+ generate the C at build time
+    # from +kernel+, a path relative to the gem's directory.
+    #: (String, Array[String], String, String, bool, Integer, String?) -> String
+    def rake(kernel, entries, name, license, vm, workers, table)
       <<~RUBY
-        MRuby::Gem::Specification.new(#{"picoruby-#{lib.name}".inspect}) do |spec|
-          SUPPIFY_GEMS = {} unless defined?(SUPPIFY_GEMS)
-          other = SUPPIFY_GEMS[build.name] ||= spec.name
-          raise "\#{other} and \#{spec.name} are both suppify gems in build \#{build.name}; compile every kernel into one gem" if other != spec.name
+        $LOAD_PATH.unshift(File.join(__dir__, "suppify")) unless $LOAD_PATH.include?(File.join(__dir__, "suppify"))
+        require "suppify"
+        MRuby::Gem::Specification.new(#{"picoruby-#{name}".inspect}) do |spec|
           spec.license = #{license.inspect}
           spec.author = "suppify"
-          spec.summary = #{"#{lib.name}: Ruby compiled by spinel".inspect}
-          spec.cc.defines.concat(#{defines.inspect})
-          spec.cc.include_paths.concat(#{includes.inspect})
-          spec.cc.flags.concat(#{flags.inspect})
-        #{"#{board}#{link.join("\n")}\n#{sealing(lib, sealed)}".gsub(/^/, '  ').gsub(/^  $/, '')}end
+          spec.summary = #{"#{name}: Ruby compiled by spinel".inspect}
+          Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}, vm: #{vm.inspect}, workers: #{workers.inspect}, table: #{table.inspect})
+        end
       RUBY
     end
   end
