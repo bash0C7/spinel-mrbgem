@@ -2,38 +2,23 @@ require "test_helper"
 
 class TestCallIntegration < Test::Unit::TestCase
   EXPECTED = <<~OUT
-    kernel add (Integer, Integer) -> Integer
-    kernel half (Float) -> Float
-    kernel greet (String) -> String
-    kernel even? (Integer) -> bool
-    kernel check (Integer) -> Integer
-    kernel nully () -> String
-    kernel blen (String) -> Integer
-    kernel ignore (Integer) -> nil
-    kernel slot (Integer) -> Float
-    kernel count (Integer) -> Integer
-    add 1: 05
-    greet 10: a9 68 69 2c 20 77 6f 72 6c 64
-    half 9: cb 3f f8 00 00 00 00 00 00
-    check raised -3 ArgumentError: negative
-    blen 1: 04
-    half32 9: cb 3f f8 00 00 00 00 00 00
-    ignore 1: c0
-    greet16 46: d9 2c hi, 
-    big %s
-    malformed -1
-    cleared [] []
-    negative -1 -1
-    nospace -2
-    typed add 0 42
-    typed greet 0 hi, x
-    slot 9: cb 3f e0 00 00 00 00 00 00
-    slot nil -3 TypeError: can't convert nil into Float
-    typed count 0 7
-    typed count nil 1 TypeError: no implicit conversion of nil into Integer
+    add 0 42
+    half 0 1.5
+    greet 0 hi, world
+    even? 0 1
+    check raised 1 ArgumentError: negative
+    check 0 7 [] []
+    nully 0 3 0
+    blen 0 4
+    ignore 0
+    big 1
+    slot 0 0.5
+    slot nil raised 1 TypeError: can't convert nil into Float
+    count 0 7
+    count nil raised 1 TypeError: no implicit conversion of nil into Integer
   OUT
 
-  def test_the_entries_answer_messagepack_and_plain_c_callers
+  def test_the_typed_entries_answer_plain_c_callers
     omit("spinel and cc are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty?
     Dir.mktmpdir do |dir|
       gen, = Fixtures.calc_tree(dir)
@@ -42,7 +27,7 @@ class TestCallIntegration < Test::Unit::TestCase
                                     Fixtures::CALL_HOST, *Fixtures.runtime_sources(gen), *lib, "-o", "#{dir}/host")
       assert status.success?, out
       out, = Open3.capture2e("#{dir}/host")
-      assert_equal format(EXPECTED, "-3"), out
+      assert_equal EXPECTED, out
     end
   end
 end

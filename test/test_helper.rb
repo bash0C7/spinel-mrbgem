@@ -32,7 +32,7 @@ module Fixtures
 
   def calc_tree(dir, cc: nil)
     lib = Suppify::Spinel.new(bin: spinel).compile(CALC, CALC_ENTRIES, name: "calc", cc:)
-    Suppify::Mrbgem.generate(lib, File.join(dir, "gen"), vm: true, workers: 0, table: nil)
+    Suppify::Mrbgem.generate(lib, File.join(dir, "gen"), vm: true, workers: 0)
     [File.join(dir, "gen"), lib]
   end
 

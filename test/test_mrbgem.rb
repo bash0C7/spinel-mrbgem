@@ -56,8 +56,8 @@ class TestMrbgem < Test::Unit::TestCase
 
   def files(dir) = Dir.chdir(dir) { Dir["**/*"].select { File.file?(_1) }.sort }
 
-  def generate(lib = @lib, dir = File.join(@tmp, "gen"), vm: true, workers: 0, table: nil) =
-    [Suppify::Mrbgem.generate(lib, dir, vm:, workers:, table:), dir]
+  def generate(lib = @lib, dir = File.join(@tmp, "gen"), vm: true, workers: 0, glue: nil) =
+    [Suppify::Mrbgem.generate(lib, dir, vm:, workers:, glue:), dir]
 
   def test_generates_the_c_tree_a_build_compiles
     sealed, dir = generate
@@ -68,11 +68,23 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   def test_each_worker_beyond_the_first_instance_is_sealed_from_the_same_sources
-    sealed, dir = generate(workers: 2, table: "multicore_kernels")
-    assert_equal %w[calc_w1 calc_w2], sealed.map(&:api)
+    sealed, dir = generate(workers: 2)
+    assert_equal [["calc_w1", 1], ["calc_w2", 2]], sealed.map { [_1.api, _1.worker] }
     assert_equal %w[src/instances/calc_w1.exports src/instances/calc_w1_glue.c src/instances/calc_w2.exports src/instances/calc_w2_glue.c],
                  files(dir).grep(/instances/)
-    assert_include File.read(File.join(dir, "src/instances/calc_w1.exports")), "multicore_kernels\n"
+  end
+
+  def test_a_glue_writes_its_c_beside_the_generated_tree
+    seen = nil
+    glue = lambda do |lib, instances, out|
+      seen = [lib.name, instances.map { [_1.api, _1.worker] }]
+      File.write(File.join(out, "table.c"), "/* table */\n")
+    end
+    _, dir = generate(workers: 1, glue:)
+    assert_equal ["calc", [["calc", nil], ["calc_w1", 1]]], seen
+    assert_equal "/* table */\n", File.read(File.join(dir, "src/glue/table.c"))
+    generate(@lib, dir, workers: 1, glue: ->(*) {})
+    assert_false File.exist?(File.join(dir, "src/glue/table.c"))
   end
 
   def test_a_gem_without_the_vm_builds_its_first_worker_from_src
@@ -146,7 +158,7 @@ class TestMrbgem < Test::Unit::TestCase
     rake = File.read(File.join(dir, "mrbgem.rake"))
     assert_include rake, %(MRuby::Gem::Specification.new("picoruby-calc"))
     assert_include rake, %(spec.license = "Apache-2.0")
-    assert_include rake, %(Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc", vm: true, workers: 0, table: nil))
+    assert_include rake, %(Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc", vm: true, workers: 0, glue: nil))
     assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
     out, status = Open3.capture2e(RbConfig.ruby, "-I#{dir}/suppify", "-e", 'require "suppify"; print Suppify::Mrbgem.respond_to?(:setup)')
     assert_equal [true, "true"], [status.success?, out]
@@ -154,10 +166,22 @@ class TestMrbgem < Test::Unit::TestCase
 
   def test_a_gem_without_the_vm_has_no_mrblib_and_needs_a_worker
     kernel, lib, spinel = kernel_files
-    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 1, table: "t", spinel:)
+    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 1, spinel:)
     assert_empty files(dir).grep(/mrblib/)
-    assert_include File.read(File.join(dir, "mrbgem.rake")), %(vm: false, workers: 1, table: "t")
+    assert_include File.read(File.join(dir, "mrbgem.rake")), %(vm: false, workers: 1, glue: nil)
     assert_raise(Suppify::Error) { Suppify::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 0, spinel:) }
+  end
+
+  def test_a_gem_carries_its_glue_file
+    kernel, lib, spinel = kernel_files
+    glue = File.join(@tmp, "multicore/glue.rb")
+    FileUtils.mkdir_p(File.dirname(glue))
+    File.write(glue, "->(*) {}\n")
+    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, workers: 1, glue:, spinel:)
+    assert_equal "->(*) {}\n", File.read(File.join(dir, "glue/glue.rb"))
+    rake = File.read(File.join(dir, "mrbgem.rake"))
+    assert_include rake, %[workers: 1, glue: File.join(__dir__, "glue/glue.rb"))]
+    assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
   end
 
   def test_refuses_a_loaded_file_outside_the_kernel_and_spinel
@@ -178,7 +202,7 @@ class TestMrbgem < Test::Unit::TestCase
 
   def setup_gem(spec, lib = @lib, **options)
     spinel = FakeSpinel.new(lib)
-    Suppify::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", vm: true, workers: 0, table: nil, spinel:, **options)
+    Suppify::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", vm: true, workers: 0, glue: nil, spinel:, **options)
     spinel
   end
 
@@ -204,7 +228,7 @@ class TestMrbgem < Test::Unit::TestCase
 
   def test_setup_seals_each_worker_instance_from_the_generated_sources
     spec = spec(build)
-    setup_gem(spec, workers: 2, table: "multicore_kernels")
+    setup_gem(spec, workers: 2)
     gen = File.join(spec.build_dir, "gen")
     sealed = %w[calc_w1 calc_w2].map { File.join(spec.build_dir, "instances", "#{_1}.o") }
     assert_equal sealed, spec.objs.grep(/instances/)
@@ -215,6 +239,25 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal ["#{gen}/src/instances/calc_w1_glue.c", File.join(spec.build_dir, "gen/src/calc_glue.o")], Rake::Task[glue].prerequisites
     Rake::Task[glue].actions.each { _1.call(Rake::Task[glue]) }
     assert_equal [[glue, "#{gen}/src/instances/calc_w1_glue.c", [], ["#{gen}/src"], ["-fno-common"]]], spec.cc.runs
+  end
+
+  def test_setup_compiles_the_glue_s_c_as_the_gem_s_own_objects
+    glue = File.join(@tmp, "glue.rb")
+    File.write(glue, <<~RUBY)
+      lambda do |spec, lib, instances, dir|
+        spec.cc.defines << "GLUED"
+        File.write(File.join(dir, "table.c"), "/* \#{lib.name} \#{instances.map(&:api).join(' ')} */\\n")
+      end
+    RUBY
+    spec = spec(build)
+    setup_gem(spec, workers: 2, glue:)
+    gen = File.join(spec.build_dir, "gen")
+    assert_equal "/* calc calc calc_w1 calc_w2 */\n", File.read(File.join(gen, "src/glue/table.c"))
+    assert_include spec.cc.defines, "GLUED"
+    obj = File.join(gen, "src/glue/table.o")
+    assert_include spec.objs, obj
+    assert_equal ["#{gen}/src/glue/table.c"], Rake::Task[obj].prerequisites
+    assert_not_include Rake::Task[File.join(spec.build_dir, "instances", "calc_w1.o")].prerequisites.map { File.basename(_1) }, "table.o"
   end
 
   def test_setup_without_workers_seals_nothing

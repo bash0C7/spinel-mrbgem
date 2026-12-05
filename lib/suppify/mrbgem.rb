@@ -11,24 +11,29 @@ module Suppify
     RUNTIME = %w[*.c *.h *.inc regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
 
     # The instances a gem holds: one for the VM when +vm+, then one per worker. Worker k's entries
-    # are `<name>_w<k>_*`; +table+ names worker 1's kernel table.
-    #: (String, vm: bool, workers: Integer, ?table: String?) -> Array[Instance]
-    def instances(name, vm:, workers:, table: nil)
-      list = vm ? [Instance.new(api: name, table: "#{name}_kernels")] : []
-      list + (1..workers).map { |k| Instance.new(api: "#{name}_w#{k}", table: (k == 1 && table) || "#{name}_w#{k}_kernels") }
+    # are `<name>_w<k>_*`.
+    #: (String, vm: bool, workers: Integer) -> Array[Instance]
+    def instances(name, vm:, workers:)
+      list = vm ? [Instance.new(api: name, worker: nil)] : []
+      list + (1..workers).map { |k| Instance.new(api: "#{name}_w#{k}", worker: k) }
     end
 
     # Writes `picoruby-<name>/` for +lib+, compiled from +kernel+, under +out_dir+ and returns its path.
-    # The gem holds the kernel's files, a copy of suppify, an empty `src/.keep` and an mrbgem.rake that
-    # generates and builds the C for each build.
-    #: (Library, String, String, ?license: String, ?vm: bool, ?workers: Integer, ?table: String?, ?spinel: Spinel) -> String
-    def write(lib, kernel, out_dir, license: "MIT", vm: true, workers: 0, table: nil, spinel: Spinel.new)
+    # The gem holds the kernel's files, a copy of suppify, a copy of the +glue+ file under glue/, an
+    # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build.
+    #: (Library, String, String, ?license: String, ?vm: bool, ?workers: Integer, ?glue: String?, ?spinel: Spinel) -> String
+    def write(lib, kernel, out_dir, license: "MIT", vm: true, workers: 0, glue: nil, spinel: Spinel.new)
       name = lib.name
-      raise Error, "a gem with no VM methods needs a worker" unless instances(name, vm:, workers:, table:).first
+      raise Error, "a gem with no VM methods needs a worker" unless instances(name, vm:, workers:).first
       dir = File.join(out_dir, "picoruby-#{name}")
       FileUtils.rm_rf(dir)
       kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"))
       vendor_suppify(File.join(dir, "suppify"))
+      if glue
+        FileUtils.mkdir_p(File.join(dir, "glue"))
+        FileUtils.cp(glue, File.join(dir, "glue"))
+        glue = File.join("glue", File.basename(glue))
+      end
       FileUtils.mkdir_p(File.join(dir, "src"))
       FileUtils.touch(File.join(dir, "src", ".keep"))
       if vm
@@ -36,18 +41,19 @@ module Suppify
         File.write(File.join(dir, "mrblib", "#{name}.rb"), lib.entries.map(&:mod).uniq.map { "module #{_1}\nend\n" }.join)
       end
       entries = lib.entries.map { "#{_1.mod}.#{_1.name}" }
-      File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, vm, workers, table))
+      File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, vm, workers, glue))
       dir
     end
 
     # Generates the library's C into +dir+: the runtime, the kernel, the glue and binding.c, each sealed
-    # instance's glue and exports, and the public header. A file is rewritten only when its bytes differ
-    # and a file no longer generated is removed. A newlib library gets spinel's `newlib/` layer in
-    # src/newlib. The first instance builds from src/ as the gem's own code; every other
-    # one compiles the same runtime and kernel again and is sealed, and generate returns those.
-    #: (Library, String, vm: bool, workers: Integer, table: String?) -> Array[Instance]
-    def generate(lib, dir, vm:, workers:, table:)
-      primary, *sealed = instances(lib.name, vm:, workers:, table:)
+    # instance's glue and exports, and the public header. +glue+, when given, is called with the
+    # library, every instance and src/glue, and writes the C files it adds there. A file is rewritten
+    # only when its bytes differ and a file no longer generated is removed. A newlib library gets
+    # spinel's `newlib/` layer in src/newlib. The first instance builds from src/ as the gem's own code;
+    # every other one compiles the same runtime and kernel again and is sealed, and generate returns those.
+    #: (Library, String, vm: bool, workers: Integer, ?glue: (^(Library, Array[Instance], String) -> void)?) -> Array[Instance]
+    def generate(lib, dir, vm:, workers:, glue: nil)
+      primary, *sealed = instances(lib.name, vm:, workers:)
       raise Error, "a gem with no VM methods needs a worker" unless primary
       Dir.mktmpdir do |tmp|
         src = File.join(tmp, "src")
@@ -64,6 +70,10 @@ module Suppify
         end
         File.write(File.join(src, "binding.c"), vm ? Binding.render(lib) : Binding.stubs(lib))
         File.write(File.join(tmp, "include", "suppify", "#{lib.name}.h"), Glue.header(lib, [primary, *sealed]))
+        if glue
+          FileUtils.mkdir_p(File.join(src, "glue"))
+          glue.(lib, [primary, *sealed], File.join(src, "glue"))
+        end
         sync(tmp, dir)
       end
       sealed
@@ -119,18 +129,21 @@ module Suppify
 
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
     # C into the build directory, and adds the build settings, the objects and the sealed instances to +spec+.
-    #: (untyped, kernel: String, entries: Array[String], name: String, vm: bool, workers: Integer, table: String?, ?spinel: Spinel) -> void
-    def setup(spec, kernel:, entries:, name:, vm:, workers:, table:, spinel: Spinel.new)
+    # +glue+ is a Ruby file whose last expression responds to `call(spec, lib, instances, dir)`; its C
+    # files in dir are compiled as the gem's own objects.
+    #: (untyped, kernel: String, entries: Array[String], name: String, vm: bool, workers: Integer, glue: String?, ?spinel: Spinel) -> void
+    def setup(spec, kernel:, entries:, name:, vm:, workers:, glue:, spinel: Spinel.new)
       build = spec.build
       other = GEMS[build.name] ||= spec.name
       raise Error, "#{other} and #{spec.name} are both suppify gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
       lib = spinel.compile(kernel, entries, name:, cc: build.cc.command)
       gen = File.join(spec.build_dir, "gen")
-      sealed = generate(lib, gen, vm:, workers:, table:)
+      hook = glue && Object.new.instance_eval(File.read(glue), glue)
+      sealed = generate(lib, gen, vm:, workers:, glue: hook && ->(l, insts, d) { hook.(spec, l, insts, d) })
       configure(spec, lib, gen)
       sources = Dir[File.join(gen, "src", "*.c")].sort
-      sources.each do |source|
-        obj = spec.objfile(File.join(spec.build_dir, "gen/src", File.basename(source, ".c")))
+      (sources + Dir[File.join(gen, "src", "glue", "*.c")].sort).each do |source|
+        obj = spec.objfile(source.delete_suffix(".c"))
         Rake::FileTask.define_task(obj => source) { spec.cc.run obj, source }
         spec.objs << obj
       end
@@ -227,7 +240,8 @@ module Suppify
     # The mrbgem.rake that loads the gem's copy of suppify and has +setup+ generate the C at build time
     # from +kernel+, a path relative to the gem's directory.
     #: (String, Array[String], String, String, bool, Integer, String?) -> String
-    def rake(kernel, entries, name, license, vm, workers, table)
+    def rake(kernel, entries, name, license, vm, workers, glue)
+      glue_arg = glue ? "File.join(__dir__, #{glue.inspect})" : "nil"
       <<~RUBY
         $LOAD_PATH.unshift(File.join(__dir__, "suppify")) unless $LOAD_PATH.include?(File.join(__dir__, "suppify"))
         require "suppify"
@@ -235,7 +249,7 @@ module Suppify
           spec.license = #{license.inspect}
           spec.author = "suppify"
           spec.summary = #{"#{name}: Ruby compiled by spinel".inspect}
-          Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}, vm: #{vm.inspect}, workers: #{workers.inspect}, table: #{table.inspect})
+          Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}, vm: #{vm.inspect}, workers: #{workers.inspect}, glue: #{glue_arg})
         end
       RUBY
     end

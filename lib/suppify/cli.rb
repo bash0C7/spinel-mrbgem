@@ -1,27 +1,27 @@
 module Suppify
   # `suppify <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id]
-  #  [--no-vm] [--workers k] [--table name]`
+  #  [--no-vm] [--workers k] [--glue file.rb]`
   module CLI
     module_function
 
     USAGE = "usage: suppify <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id] " \
-            "[--no-vm] [--workers k] [--table name]".freeze
+            "[--no-vm] [--workers k] [--glue file.rb]".freeze
 
     #: (Array[String], ?spinel: Spinel) -> Integer
     def run(argv, spinel: Spinel.new)
       opts = parse(argv)
       lib = spinel.compile(opts[:kernel], opts[:entries], name: opts[:name])
-      Dir.mktmpdir { |tmp| Mrbgem.generate(lib, tmp, **opts.slice(:vm, :workers, :table)) }
-      dir = Mrbgem.write(lib, opts[:kernel], opts[:out_dir], spinel:, **opts.slice(:license, :vm, :workers, :table))
+      Dir.mktmpdir { |tmp| Mrbgem.generate(lib, tmp, **opts.slice(:vm, :workers)) }
+      dir = Mrbgem.write(lib, opts[:kernel], opts[:out_dir], spinel:, **opts.slice(:license, :vm, :workers, :glue))
       puts "wrote #{dir} (#{lib.entries.length} entries)"
       0
     end
 
-    #: (Array[String]) -> { kernel: String, entries: Array[String], name: String, out_dir: String, license: String, vm: bool, workers: Integer, table: String? }
+    #: (Array[String]) -> { kernel: String, entries: Array[String], name: String, out_dir: String, license: String, vm: bool, workers: Integer, glue: String? }
     def parse(argv)
-      flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license, "--workers" => :workers, "--table" => :table }
+      flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license, "--workers" => :workers, "--glue" => :glue }
       switches = { "--no-vm" => [:vm, false] }
-      opts = { out_dir: ".", license: "MIT", vm: true, workers: nil, table: nil }
+      opts = { out_dir: ".", license: "MIT", vm: true, workers: nil, glue: nil }
       words = []
       args = argv.dup
       while (arg = args.shift)
@@ -37,20 +37,17 @@ module Suppify
       twice = entries.tally.select { |_, n| n > 1 }.keys
       raise Error, "entries listed more than once: #{twice.join(', ')}" unless twice.empty?
       opts[:name] ||= File.basename(kernel, ".rb")
-      [opts[:name], opts[:table]].compact.each do |id|
-        raise Error, "#{id} must be a C identifier" unless id.match?(/\A[A-Za-z_]\w*\z/)
-      end
+      raise Error, "#{opts[:name]} must be a C identifier" unless opts[:name].match?(/\A[A-Za-z_]\w*\z/)
       opts[:workers] = workers(opts)
       opts.merge(kernel:, entries:)
     end
 
-    # The worker count: as given, else 1 when a table is named or the VM is off, else 0.
+    # The worker count: as given, else 1 when the VM is off, else 0.
     #: (Hash[Symbol, untyped]) -> Integer
     def workers(opts)
-      return (opts[:table] || !opts[:vm] ? 1 : 0) unless opts[:workers]
+      return (opts[:vm] ? 0 : 1) unless opts[:workers]
       raise Error, "--workers takes a count: #{opts[:workers]}" unless opts[:workers].match?(/\A\d+\z/)
       count = Integer(opts[:workers])
-      raise Error, "--table names worker 1's table; it needs --workers 1 or more" if opts[:table] && count.zero?
       raise Error, "--no-vm needs --workers 1 or more" if !opts[:vm] && count.zero?
       count
     end

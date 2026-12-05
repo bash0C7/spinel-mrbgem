@@ -2,7 +2,7 @@
 
 suppify = spinel のライブラリ出力（`--ext-init` / `--ext-entry`）で compile した Ruby kernel を、
 PicoRuby mrbgem（mruby VM / mruby/c VM 両対応）に包む外部ツール。
-kernel の plain C 契約（型付き entry / MessagePack entry / kernel table）も同じ gem に入る。
+kernel の plain C 契約（型付き entry）も同じ gem に入り、`--glue` で別の gem がその上に自分の C を足せる。
 使い方と picoruby-aot との使い分けは `README.md`。
 
 構成は 1関心=1ファイル:
