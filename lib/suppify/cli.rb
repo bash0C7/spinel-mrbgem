@@ -10,6 +10,7 @@ module Suppify
     #: (Array[String], ?spinel: Spinel) -> Integer
     def run(argv, spinel: Spinel.new)
       opts = parse(argv)
+      raise Error, "--glue #{opts[:glue]} is not a file" if opts[:glue] && !File.file?(opts[:glue])
       lib = spinel.compile(opts[:kernel], opts[:entries], name: opts[:name])
       Dir.mktmpdir { |tmp| Mrbgem.generate(lib, tmp, **opts.slice(:vm, :workers)) }
       dir = Mrbgem.write(lib, opts[:kernel], opts[:out_dir], spinel:, **opts.slice(:license, :vm, :workers, :glue))

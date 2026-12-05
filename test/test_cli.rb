@@ -18,6 +18,8 @@ class TestCLI < Test::Unit::TestCase
 
   def test_a_glue_file_rides_along
     assert_equal [1, "multicore/glue.rb"], parse("calc.rb", "Calc.add", "--workers", "1", "--glue", "multicore/glue.rb").values_at(:workers, :glue)
+    error = assert_raise(Suppify::Error) { Suppify::CLI.run(%w[calc.rb Calc.add --glue no/such/glue.rb], spinel: nil) }
+    assert_equal "--glue no/such/glue.rb is not a file", error.message
   end
 
   def test_flags
