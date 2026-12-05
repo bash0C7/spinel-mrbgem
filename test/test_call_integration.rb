@@ -36,10 +36,10 @@ class TestCallIntegration < Test::Unit::TestCase
   def test_the_entries_answer_messagepack_and_plain_c_callers
     omit("spinel and cc are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty?
     Dir.mktmpdir do |dir|
-      gem = capture_output { Fixtures.calc_gem(dir) } && File.join(dir, "picoruby-calc")
+      gen, = Fixtures.calc_tree(dir)
       lib = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-      out, status = Open3.capture2e("cc", "-O1", "-w", "-I#{gem}/include", "-I#{gem}/src", "-DSP_ONE_STRING", "-DSP_INT_OVERFLOW_MODE_RAISE",
-                                    Fixtures::CALL_HOST, *Fixtures.runtime_sources(gem), *lib, "-o", "#{dir}/host")
+      out, status = Open3.capture2e("cc", "-O1", "-w", "-I#{gen}/include", "-I#{gen}/src", "-DSP_INT_OVERFLOW_MODE_RAISE",
+                                    Fixtures::CALL_HOST, *Fixtures.runtime_sources(gen), *lib, "-o", "#{dir}/host")
       assert status.success?, out
       out, = Open3.capture2e("#{dir}/host")
       assert_equal format(EXPECTED, "-3"), out

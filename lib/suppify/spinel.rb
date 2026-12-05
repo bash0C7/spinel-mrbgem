@@ -22,7 +22,7 @@ module Suppify
     end
 
     # Compiles +kernel+ into a library named +name+ exporting +entries+ (`Mod.method`). +cc+ is the
-    # board's C compiler; every spinel run gets it as `--cc=<cc>`, so spinel sizes Integer to that target.
+    # build's C compiler; every spinel run gets it as `--cc=<cc>`, so spinel sizes Integer to that target.
     #: (String, Array[String], name: String, ?cc: String?) -> Library
     def compile(kernel, entries, name:, cc: nil)
       kernel = File.expand_path(kernel)
@@ -37,6 +37,14 @@ module Suppify
         build = build_report(run(dir, kernel, *target, "--print-build"))
         Library.new(name:, kernel_c: File.read(c_path), kernel_h: header,
                     entries: entries.map { |e| entry(e, cnames, header) }, **build)
+      end
+    end
+
+    # The absolute path of each file spinel loads for +kernel+, the kernel first.
+    #: (String) -> Array[String]
+    def load_files(kernel)
+      Dir.mktmpdir do |dir|
+        run(dir, File.expand_path(kernel), "--dump-load-graph").lines.filter_map { |l| l.chomp.split(" ", 3)[2] if l.start_with?("file ") }
       end
     end
 

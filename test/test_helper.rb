@@ -2,6 +2,11 @@ require "test/unit"
 require "tmpdir"
 require "open3"
 require "suppify"
+require "rake"
+
+module MRuby
+  class CrossBuild; end
+end
 
 module Fixtures
   module_function
@@ -14,7 +19,7 @@ module Fixtures
 
   def library(entries, runtime_dir: "/rt", cflags: [], libs: ["m", "crypt"], ldflags: [], sources: [], newlib: false) =
     Suppify::Library.new(name: "calc", kernel_c: "/* kernel */\n", kernel_h: "/* header */\n", entries:,
-                         runtime_dir:, defines: ["SP_ONE_STRING"], cflags:, libs:, ldflags:, sources:, newlib:)
+                         runtime_dir:, defines: ["SP_INT_OVERFLOW_MODE_RAISE"], cflags:, libs:, ldflags:, sources:, newlib:)
 
   def which(cmd) = ENV["PATH"].split(File::PATH_SEPARATOR).map { File.join(_1, cmd) }.find { File.executable?(_1) }.to_s
 
@@ -25,5 +30,11 @@ module Fixtures
     File.join(dir, "picoruby-calc")
   end
 
-  def runtime_sources(gem) = Dir[File.join(gem, "src", "*.c")].reject { File.basename(_1) == "binding.c" }
+  def calc_tree(dir, cc: nil)
+    lib = Suppify::Spinel.new(bin: spinel).compile(CALC, CALC_ENTRIES, name: "calc", cc:)
+    Suppify::Mrbgem.generate(lib, File.join(dir, "gen"), vm: true, workers: 0, table: nil)
+    [File.join(dir, "gen"), lib]
+  end
+
+  def runtime_sources(gen) = Dir[File.join(gen, "src", "*.c")].reject { File.basename(_1) == "binding.c" }
 end

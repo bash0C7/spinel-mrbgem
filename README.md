@@ -1,7 +1,7 @@
 # suppify
 
 suppify packs a Ruby kernel compiled by [spinel](https://github.com/matz/spinel) as a
-self-contained PicoRuby mrbgem. The gem runs on both PicoRuby VMs: mruby (`conf.picoruby`)
+PicoRuby mrbgem. The gem runs on both PicoRuby VMs: mruby (`conf.picoruby`)
 and mruby/c (`conf.femtoruby`). It also gives the kernel a plain C contract, so C code
 and callers with no Ruby VM can call it too.
 
@@ -12,7 +12,7 @@ suppify uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbo
 - **Typed C entries**: `int calc_Calc_add(intptr_t a0, intptr_t a1, intptr_t *ret)`, using plain C types only.
 - **MessagePack entries**: `int32_t calc_Calc_add_call(in, in_len, out, out_cap)`, plus a kernel table.
 - **Build settings**: the runtime defines, cflags and libraries spinel reports, plus the kernel's
-  `ffi_lib` / `ffi_cflags`, go into `mrbgem.rake`.
+  `ffi_lib` / `ffi_cflags`, go into the gem's build.
 
 ## Choosing between picoruby-aot and suppify
 
@@ -31,9 +31,9 @@ time you have measured and found too slow.
 ## Requirements
 
 - Ruby 3.2 or later.
-- spinel from [bash0C7/spinel](https://github.com/bash0C7/spinel) at the commit in `spinel.pin`, built
-  (`make deps && make`). suppify finds it through `SPINEL` or `PATH`. The fork is matz/spinel
-  plus `lib/newlib`.
+- spinel from [matz/spinel](https://github.com/matz/spinel) at the commit in `spinel.pin`, built
+  (`make deps && make`). suppify finds it through `SPINEL` or `PATH`, and the gem needs it again
+  when it is built: the gem compiles the kernel for the C compiler of each build.
 
 ## Usage
 
@@ -45,8 +45,6 @@ ruby suppify.rb kernel.rb Calc.add Calc.greet -o calc -d build
 - **`-o NAME`**: the gem name (`picoruby-NAME`) and the C prefix. The default is the kernel's basename.
 - **`-d DIR`**: the output directory. The default is `.`.
 - **`--license ID`**: `spec.license`. The default is `MIT`.
-- **`--cc CMD`**: the board's C compiler. Every spinel run gets it as `--cc=CMD`, and spinel takes the
-  Integer width and the board's build flags from it (see [Boards with newlib](#boards-with-newlib)).
 - **`--workers K`**, **`--table NAME`**, **`--no-vm`**: the callers outside the VM (see
   [Callers and instances](#callers-and-instances)).
 
@@ -87,7 +85,7 @@ needs into the gem:
   and defines, and the rest to its flags.
 - **Libraries** (`ffi_lib` and spinel's own): added to the build's linker libraries. Every binary
   the PicoRuby build links gets them, and they appear in `libmruby.flags.mak`.
-- **Packages**: each package's C source is copied into `src/` and built for the target.
+- **Packages**: each package's C source is generated into `gen/src/` and built for the target.
 
 ```ruby
 module Hw
@@ -106,19 +104,34 @@ end
 Set the library's directory in your build_config with `conf.linker.library_paths << "/opt/hw/lib"`.
 A firmware that links `libmruby.a` with its own build system links the library there.
 
+The gem's `kernel/` holds the Ruby files spinel loads and each directory under the kernel's directory
+that an `-I` or `-L` flag names, at the same relative path, so `File.expand_path("hw", __dir__)`
+resolves in `kernel/` too.
+
 ### The gem
 
 ```
 picoruby-calc/
   mrbgem.rake
-  include/suppify/calc.h  the C contract
+  kernel/                 the kernel's files
+  suppify/                a copy of suppify
   mrblib/calc.rb          the kernel's modules
-  src/binding.c           mruby and mruby/c methods
-  src/calc_glue.c         typed and MessagePack entries
-  src/calc_spinel.c/.h    spinel's output
-  src/*.c, *.h            spinel's runtime and the kernel's packages
-  src/instances/          the glue and exported names of each sealed instance
+  src/.keep               an empty file
 ```
+
+The gem's build runs spinel with the build's C compiler and generates the C into
+`build/<target>/mrbgems/picoruby-calc/gen/`:
+
+```
+include/suppify/calc.h  the C contract
+src/binding.c           mruby and mruby/c methods
+src/calc_glue.c         typed and MessagePack entries
+src/calc_spinel.c/.h    spinel's output
+src/*.c, *.h            spinel's runtime and the kernel's packages
+src/instances/          the glue and exported names of each sealed instance
+```
+
+A generated file is rewritten only when its bytes differ, so an unchanged kernel recompiles nothing.
 
 Add it to your build_config:
 
@@ -162,7 +175,7 @@ Calc.add(2, 3)                 # the VM instance
 Multicore.run(:add, 2, 3)      # the worker instance, on the other core
 ```
 
-The first instance builds from `src/` like any gem source. Each further one compiles the same
+The first instance builds from `gen/src/` as the gem's own code. Each further one compiles the same
 sources into its own objects with `-fno-common`, links them into one relocatable object, and keeps
 only its own entries global (`objcopy --keep-global-symbols` with GNU tools,
 `-exported_symbols_list` with Apple's linker). Each instance adds another copy of the kernel and
@@ -182,7 +195,8 @@ or an Integer. An Integer that `intptr_t` or the VM's Integer cannot hold raises
 ## The C contract
 
 `include/suppify/calc.h` uses plain C types only. It includes only `<stdbool.h>`, `<stddef.h>` and
-`<stdint.h>`, so it works next to any VM's headers.
+`<stdint.h>`, so it works next to any VM's headers. A C caller outside the VM adds
+`build/<target>/mrbgems/picoruby-calc/gen/include` to its include path.
 
 ```c
 void calc_init(void);                       /* call once before any entry */
@@ -221,22 +235,35 @@ extern const suppify_kernel_t calc_kernels[];
 
 ## Boards with newlib
 
-Pass the board's compiler as `--cc`. When it is a newlib compiler, spinel's `--print-build` reports the
-newlib build, and suppify copies spinel's `lib/newlib` into `src/newlib`. Without `--cc`, spinel emits C
-for the host's 64-bit Integer and accepts programs that use `Thread`, `Mutex`, `Queue` or
-`ConditionVariable`, which newlib cannot run.
+The board build's C compiler decides it; there is nothing to pass. When that compiler is a newlib
+compiler, spinel's `--print-build` reports the newlib build, and the gem's build copies spinel's
+`lib/newlib` into `gen/src/newlib`. With a host compiler, spinel emits C for the host's 64-bit Integer
+and accepts programs that use `Thread`, `Mutex`, `Queue` or `ConditionVariable`, which newlib cannot run.
+
+For a newlib compiler the gem's build:
+
+- puts `gen/src/newlib` first on the include path;
+- defines what `--print-build` reports (`SP_NO_DIRENT` where the compiler has no `<dirent.h>`);
+- force-includes `sp_newlib_config.h`, which turns off signal handlers and sizes the runtime's tables and
+  first GC trigger for a small heap;
+- archives spinel's stubs for the calls newlib leaves to the board as `lib/libspinel_newlib.a`, beside
+  `libmruby.a`.
+
+The firmware links `libmruby.a` only, with `--gc-sections`:
 
 ```sh
-ruby suppify.rb kernel.rb Calc.add -o calc --cc arm-none-eabi-gcc
+arm-none-eabi-gcc ... -Wl,--gc-sections main.c build/board/lib/libmruby.a -lc -lm
 ```
 
-The gem's build then:
+A kernel that reaches a call the board leaves out also needs `libspinel_newlib.a`, which goes last, after
+`libmruby.a`, the C library and every library of the board or its SDK:
 
-- puts `src/newlib` first on the include path;
-- defines what `--print-build` reports (`SP_NO_SIGNALS`, `SP_NO_TERMIOS`, ...);
-- force-includes `sp_newlib_config.h`, which sizes the runtime's tables and first GC triggers for a small heap.
+```sh
+arm-none-eabi-gcc ... main.c build/board/lib/libmruby.a -lc -lm build/board/lib/libspinel_newlib.a
+```
 
-spinel's `docs/newlib.md` describes the settings and how to override them.
+In an ESP-IDF project, append it to `CMAKE_CXX_STANDARD_LIBRARIES` in the project's `CMakeLists.txt`.
+spinel's `docs/newlib.md` describes the settings, the stubs and how to override them.
 
 ## Development
 
@@ -258,5 +285,5 @@ The integration tests run when their tools are present:
 `rakelib/spinel.rake` tracks `spinel.pin`:
 
 - `rake spinel:latest` prints matz/spinel's master.
-- `rake spinel:check_pin[ref]` clones bash0C7/spinel at `ref` and runs the suite against it.
+- `rake spinel:check_pin[ref]` clones matz/spinel at `ref` and runs the suite against it.
 - `rake spinel:bump_pin[ref]` writes `ref` to `spinel.pin` after the suite passes.

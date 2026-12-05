@@ -266,7 +266,7 @@ module Suppify
       call = "#{OPTIONAL_RETURNS[ret.spinel][1]}(#{call})" if OPTIONAL_RETURNS.key?(ret.spinel)
       store = case ret.kind
               when :void then "  #{call};\n"
-              when :str then "  c->ret = #{call};\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n"
+              when :str then "  c->ret = SP_STR_B(#{call});\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n"
               else "  c->ret = #{call};\n"
               end
       init = args.each_with_index.map { |t, i| t.kind == :str ? ".s#{i} = s#{i}, .n#{i} = n#{i}" : ".a#{i} = a#{i}" }
