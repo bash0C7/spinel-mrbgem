@@ -4,9 +4,12 @@ require "fileutils"
 class TestMrbgem < Test::Unit::TestCase
   Compiler = Struct.new(:command, :defines, :include_paths, :flags, :runs) do
     def run(*args) = runs << args
+    def define_rules(*args) = runs << [:rules, *args]
   end
   Linker = Struct.new(:libraries, :flags)
-  Archiver = Struct.new(:runs)
+  Archiver = Struct.new(:runs) do
+    def run(*args) = runs << args
+  end
   Build = Struct.new(:name, :cc, :linker, :products, :archiver, :build_dir)
   Spec = Struct.new(:name, :build, :cc, :objs, :export_include_paths, :build_dir) do
     def objfile(path) = "#{path}.o"
@@ -171,12 +174,17 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal ["-L/opt/sdk/lib"], spec.build.linker.flags
     assert_equal RUBY_PLATFORM.include?("linux") ? %w[m esp_timer crypt] : %w[m esp_timer], spec.build.linker.libraries
     assert_equal ["#{gen}/include"], spec.export_include_paths
-    objs = Dir[File.join(gen, "src/*.c")].map { |c| File.join(spec.build_dir, "gen/src", File.basename(c, ".c")) + ".o" }
+    objs = Dir[File.join(gen, "src/*.c")].map { |c| File.join(spec.build_dir, "obj", File.basename(c, ".c")) + ".o" }
     assert_equal objs.sort, spec.objs.sort
-    obj = File.join(spec.build_dir, "gen/src/calc_glue.o")
-    assert_equal ["#{gen}/src/calc_glue.c"], Rake::Task[obj].prerequisites
-    Rake::Task[obj].actions.each { _1.call(Rake::Task[obj]) }
-    assert_equal [[obj, "#{gen}/src/calc_glue.c"]], spec.cc.runs
+    assert_false objs.any? { Rake::Task.task_defined?(_1) }
+    assert_equal [[:rules, File.join(spec.build_dir, "obj"), "#{gen}/src"]], spec.cc.runs
+  end
+
+  def test_setup_gives_spinel_the_machine_flags_of_the_build
+    host = build
+    host.cc.flags.concat([["-O2 -m32"], "-Wall", "-march=i686", "-mllvm -inline-threshold=0", "--target=i686-linux-gnu"])
+    spinel = setup_gem(spec(host))
+    assert_equal "cc -m32 -march=i686 --target=i686-linux-gnu", spinel.compiled.last
   end
 
   def test_setup_gives_a_newlib_build_the_layer_and_its_stub_archive
@@ -187,15 +195,15 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal ["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT", "BOARD=1"], spec.cc.defines
     assert_equal ["#{gen}/src/newlib", "/own/include", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"], spec.cc.include_paths
     assert_equal ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"], spec.cc.flags
-    stub = File.join(spec.build_dir, "newlib/sp_newlib.o")
+    stub = File.join(spec.build_dir, "obj/newlib/sp_newlib.o")
     stubs = File.join(spec.build.build_dir, "lib/libspinel_newlib.a")
-    assert_equal ["#{gen}/src/newlib/sp_newlib.c"], Rake::Task[stub].prerequisites
     assert_equal [stub], Rake::Task[stubs].prerequisites
+    assert_false Rake::Task.task_defined?(stub)
     assert_equal [stubs], spec.build.products
     assert_not_include spec.build.linker.libraries, "crypt"
     assert_not_include spec.objs, stub
-    Rake::Task[stub].actions.each { _1.call(Rake::Task[stub]) }
-    assert_equal [[stub, "#{gen}/src/newlib/sp_newlib.c", [], [], []]], spec.cc.runs
+    Rake::Task[stubs].actions.each { _1.call(Rake::Task[stubs]) }
+    assert_equal [[stubs, [stub]]], spec.build.archiver.runs
   end
 
   def test_a_gem_that_compiles_the_c_itself_takes_the_flags_and_links_the_stubs_once
@@ -204,15 +212,18 @@ class TestMrbgem < Test::Unit::TestCase
     flags = SpinelMrbgem::Mrbgem.compile_flags(lib, gen)
     assert_equal [%w[SP_INT_OVERFLOW_MODE_RAISE BOARD=1], ["#{gen}/src/newlib", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"],
                   ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"]], flags
+    cc = Compiler.new("cc", [], ["/own/include"], ["-O2"], [])
+    assert_same cc, SpinelMrbgem::Mrbgem.add_flags(cc, lib, gen)
+    assert_equal [%w[SP_INT_OVERFLOW_MODE_RAISE BOARD=1], ["#{gen}/src/newlib", "/own/include", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"],
+                  ["-O2", "-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"]], [cc.defines, cc.include_paths, cc.flags]
     host = build
     other = spec(host, name: "picoruby-other")
-    SpinelMrbgem::Mrbgem.link(other, lib, gen, flags)
+    SpinelMrbgem::Mrbgem.link(other, lib, "/other/sp_newlib.o")
     assert_empty [other.cc.defines, other.cc.include_paths, other.cc.flags].flatten
-    stub = File.join(other.build_dir, "newlib/sp_newlib.o")
-    Rake::Task[stub].actions.each { _1.call(Rake::Task[stub]) }
-    assert_equal [[stub, "#{gen}/src/newlib/sp_newlib.c", *flags]], other.cc.runs
-    SpinelMrbgem::Mrbgem.link(spec(host), lib, gen)
-    assert_equal [File.join(host.build_dir, "lib/libspinel_newlib.a")], host.products
+    SpinelMrbgem::Mrbgem.link(spec(host), lib, "/calc/sp_newlib.o")
+    stubs = File.join(host.build_dir, "lib/libspinel_newlib.a")
+    assert_equal [stubs], host.products
+    assert_equal ["/other/sp_newlib.o"], Rake::Task[stubs].prerequisites
     assert_equal ["-L/opt/sdk/lib"], host.linker.flags
   end
 

@@ -183,8 +183,11 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 |---|---|
 | `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings |
 | `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir` |
+| `SpinelMrbgem::Mrbgem.machine_flags(build)` | the `-m` flags (without `-mllvm`) and the `--target=` flag of an mruby build's compiler flags |
+| `SpinelMrbgem::Mrbgem.target_cc(build)` | the `cc:` for an mruby build: its C compiler with those flags |
 | `SpinelMrbgem::Mrbgem.compile_flags(lib, dir)` | the defines, include paths and flags that compile that C |
-| `SpinelMrbgem::Mrbgem.link(spec, lib, dir, flags)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive compiled with `flags` |
+| `SpinelMrbgem::Mrbgem.add_flags(cc, lib, dir)` | the mruby compiler `cc` with those added, a newlib library's layer ahead of its own include paths |
+| `SpinelMrbgem::Mrbgem.link(spec, lib, stub)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive from the object `stub`, which the caller's compile rule builds from `dir/src/newlib/sp_newlib.c` |
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.

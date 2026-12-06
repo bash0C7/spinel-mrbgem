@@ -98,21 +98,35 @@ module SpinelMrbgem
     end
 
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
-    # C into the build directory, and adds the build settings and the objects to +spec+.
+    # C into the build directory, and adds the build settings and the objects to +spec+. A compile rule
+    # of +spec+'s compiler builds the objects into obj/, so a changed header or flag rebuilds them.
     #: (untyped, kernel: String, entries: Array[String], name: String, ?spinel: Spinel) -> void
     def setup(spec, kernel:, entries:, name:, spinel: Spinel.new)
       build = spec.build
       other = GEMS[build.name] ||= spec.name
       raise Error, "#{other} and #{spec.name} are both spinel-mrbgem gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
-      lib = spinel.compile(kernel, entries, name:, cc: build.cc.command)
+      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build))
       gen = File.join(spec.build_dir, "gen")
+      obj = File.join(spec.build_dir, "obj")
       generate(lib, gen)
-      configure(spec, lib, gen)
-      Dir[File.join(gen, "src", "*.c")].sort.each do |source|
-        obj = spec.objfile(source.delete_suffix(".c"))
-        Rake::FileTask.define_task(obj => source) { spec.cc.run obj, source }
-        spec.objs << obj
-      end
+      spec.cc.define_rules(obj, File.join(gen, "src"))
+      add_flags(spec.cc, lib, gen)
+      link(spec, lib, spec.objfile(File.join(obj, "newlib", "sp_newlib")))
+      spec.export_include_paths << "#{gen}/include"
+      spec.objs.concat(Dir[File.join(gen, "src", "*.c")].sort.map { spec.objfile(File.join(obj, File.basename(_1, ".c"))) })
+    end
+
+    # The build's C compiler with the machine flags of its compiler flags, as spinel's `--cc` takes it,
+    # so spinel sizes Integer for a build such as `-m32`.
+    #: (untyped) -> String
+    def target_cc(build)
+      [build.cc.command, *machine_flags(build)].join(" ")
+    end
+
+    # The `-m` flags, without `-mllvm`, and the `--target=` flag of +build+'s compiler flags.
+    #: (untyped) -> Array[String]
+    def machine_flags(build)
+      build.cc.flags.flatten.flat_map(&:split).grep(/\A(-m(?!llvm\z)|--target=)/)
     end
 
     # The defines, include paths and flags that compile the C +generate+ wrote into +gen+ for +lib+.
@@ -128,16 +142,13 @@ module SpinelMrbgem
     end
 
     # Adds +lib+'s libraries and linker flags to +spec+'s build. For a newlib library it also adds the
-    # stub archive `lib/libspinel_newlib.a` beside libmruby.a, once per build, whose object +spec+'s
-    # compiler builds with +flags+ (defines, include paths and flags) added.
-    #: (untyped, Library, String, ?[Array[String], Array[String], Array[String]]) -> void
-    def link(spec, lib, gen, flags = [[], [], []])
+    # stub archive `lib/libspinel_newlib.a` beside libmruby.a, once per build, from the object +stub+,
+    # which a compile rule of the caller builds from `src/newlib/sp_newlib.c`.
+    #: (untyped, Library, String) -> void
+    def link(spec, lib, stub)
       build = spec.build
       stubs = spec.libfile("#{build.build_dir}/lib/libspinel_newlib")
       if lib.newlib && !build.products.include?(stubs)
-        stub = spec.objfile("#{spec.build_dir}/newlib/sp_newlib")
-        source = "#{gen}/src/newlib/sp_newlib.c"
-        Rake::FileTask.define_task(stub => source) { spec.cc.run stub, source, *flags }
         Rake::FileTask.define_task(stubs => stub) { build.archiver.run stubs, [stub] }
         build.products << stubs
       end
@@ -147,17 +158,16 @@ module SpinelMrbgem
       build.linker.flags.concat(lib.ldflags - build.linker.flags) unless lib.ldflags.empty?
     end
 
-    # Gives +spec+'s compiler the compile_flags, ahead of its own include paths for a newlib library's
-    # layer, links +lib+ into the build and exports the public header's directory.
-    #: (untyped, Library, String) -> void
-    def configure(spec, lib, gen)
+    # Adds the compile_flags to the mruby compiler +cc+, a newlib library's layer ahead of its own
+    # include paths, and returns +cc+.
+    #: (untyped, Library, String) -> untyped
+    def add_flags(cc, lib, gen)
       defines, includes, flags = compile_flags(lib, gen)
       layer, rest = includes.partition { _1 == "#{gen}/src/newlib" }
-      spec.cc.defines.concat(defines)
-      spec.cc.include_paths.unshift(*layer).concat(rest)
-      spec.cc.flags.concat(flags)
-      link(spec, lib, gen)
-      spec.export_include_paths << "#{gen}/include"
+      cc.defines.concat(defines)
+      cc.include_paths.unshift(*layer).concat(rest)
+      cc.flags.concat(flags)
+      cc
     end
 
     # Copies the runtime flat into +src+ and the regexp engine's mruby shim into src/mruby/, with the
