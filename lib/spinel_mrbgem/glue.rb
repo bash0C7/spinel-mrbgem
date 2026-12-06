@@ -29,6 +29,10 @@ module SpinelMrbgem
       TYPES.fetch(c) { raise Error, "#{entry} has #{c}, which crosses no contract spinel-mrbgem writes" }
     end
 
+    # Whether each parameter and the return of +e+ cross the contract.
+    #: (Entry) -> bool
+    def carries?(e) = (TYPES.key?(e.ret) || OPTIONAL_RETURNS.key?(e.ret)) && e.params.all? { TYPES.key?(_1) }
+
     #: (Entry) -> [Array[Type], Type]
     def types(e)
       ret = OPTIONAL_RETURNS.dig(e.ret, 0) || type("#{e.mod}.#{e.name}", e.ret)

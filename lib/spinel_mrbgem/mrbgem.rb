@@ -12,19 +12,23 @@ module SpinelMrbgem
 
     # Writes `picoruby-<name>/` for +lib+, compiled from +kernel+, under +out_dir+ and returns its path.
     # The gem holds the kernel's files, a copy of spinel-mrbgem, the kernel's modules in mrblib/, an
-    # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build.
-    #: (Library, String, String, ?license: String, ?spinel: Spinel) -> String
-    def write(lib, kernel, out_dir, license: "MIT", spinel: Spinel.new)
+    # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build. +includes+
+    # and +rbs+ are as for Spinel#compile: the gem holds the files spinel loads from the i-th include
+    # in `kernel/load_path/<i>/`, and +rbs+ as `kernel/sig/`.
+    #: (Library, String, String, ?license: String, ?spinel: Spinel, ?includes: Array[String], ?rbs: String?) -> String
+    def write(lib, kernel, out_dir, license: "MIT", spinel: Spinel.new, includes: [], rbs: nil)
       name = lib.name
       dir = File.join(out_dir, "picoruby-#{name}")
       FileUtils.rm_rf(dir)
-      kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"))
+      kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"), includes)
+      FileUtils.cp_r(rbs, File.join(dir, "kernel", "sig")) if rbs
       vendor_spinel_mrbgem(File.join(dir, "spinel_mrbgem"))
       FileUtils.mkdir_p([File.join(dir, "src"), File.join(dir, "mrblib")])
       FileUtils.touch(File.join(dir, "src", ".keep"))
       File.write(File.join(dir, "mrblib", "#{name}.rb"), lib.entries.map(&:mod).uniq.map { "module #{_1}\nend\n" }.join)
       entries = lib.entries.map { "#{_1.mod}.#{_1.name}" }
-      File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license))
+      roots = { includes: includes.each_index.map { "kernel/load_path/#{_1}" }, rbs: rbs && "kernel/sig" }
+      File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, **roots))
       dir
     end
 
@@ -66,21 +70,24 @@ module SpinelMrbgem
 
     # Copies to +dest+, at the same path relative to the kernel's directory, each file spinel loads for
     # +kernel+ and each directory under the kernel's directory that +lib+'s `-I` and `-L` flags name, and
-    # returns the copy of +kernel+. A loaded file outside the kernel's directory must belong to spinel's
-    # own install.
-    #: (Spinel, Library, String, String) -> String
-    def vendor_kernel(spinel, lib, kernel, dest)
-      base = "#{File.dirname(File.expand_path(kernel))}/"
+    # returns the copy of +kernel+. A file loaded from the i-th of +includes+ goes to `load_path/<i>/`,
+    # at its path relative to that include. Any other loaded file must belong to spinel's own install.
+    #: (Spinel, Library, String, String, ?Array[String]) -> String
+    def vendor_kernel(spinel, lib, kernel, dest, includes = [])
+      base = "#{File.realpath(File.dirname(File.expand_path(kernel)))}/"
       root = "#{File.expand_path("..", lib.runtime_dir)}/"
-      spinel.load_files(kernel).each do |file|
-        next if !file.start_with?(base) && file.start_with?(root)
-        raise Error, "#{file} is loaded from outside the kernel's directory #{base} and spinel's own files" unless file.start_with?(base)
-        target = File.join(dest, file.delete_prefix(base))
+      roots = includes.map { "#{File.realpath(_1)}/" }
+      roots.each_index { FileUtils.mkdir_p(File.join(dest, "load_path", _1.to_s)) }
+      spinel.load_files(kernel, includes:).each do |file|
+        i = roots.index { file.start_with?(_1) }
+        next if !i && !file.start_with?(base) && file.start_with?(root)
+        raise Error, "#{file} is loaded from outside the kernel's directory #{base}, its include directories and spinel's own files" unless i || file.start_with?(base)
+        target = i ? File.join(dest, "load_path", i.to_s, file.delete_prefix(roots[i])) : File.join(dest, file.delete_prefix(base))
         FileUtils.mkdir_p(File.dirname(target))
         FileUtils.cp(file, target)
       end
-      paths = (lib.cflags + lib.ldflags).filter_map { _1[/\A-[IL](.+)/, 1] }.map { File.expand_path(_1) }
-      paths.select { "#{_1}/".start_with?(base) && File.directory?(_1) }.each do |path|
+      paths = (lib.cflags + lib.ldflags).filter_map { _1[/\A-[IL](.+)/, 1] }.map { File.expand_path(_1) }.select { File.directory?(_1) }
+      paths.map { File.realpath(_1) }.select { "#{_1}/".start_with?(base) }.each do |path|
         target = File.join(dest, "#{path}/".delete_prefix(base))
         FileUtils.mkdir_p(target)
         FileUtils.cp_r("#{path}/.", target)
@@ -100,12 +107,13 @@ module SpinelMrbgem
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
     # C into the build directory, and adds the build settings and the objects to +spec+. A compile rule
     # of +spec+'s compiler builds the objects into obj/, so a changed header or flag rebuilds them.
-    #: (untyped, kernel: String, entries: Array[String], name: String, ?spinel: Spinel) -> void
-    def setup(spec, kernel:, entries:, name:, spinel: Spinel.new)
+    # +includes+ and +rbs+ are as for Spinel#compile.
+    #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?spinel: Spinel) -> void
+    def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, spinel: Spinel.new)
       build = spec.build
       other = GEMS[build.name] ||= spec.name
       raise Error, "#{other} and #{spec.name} are both spinel-mrbgem gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
-      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build))
+      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build), includes:, rbs:)
       gen = File.join(spec.build_dir, "gen")
       obj = File.join(spec.build_dir, "obj")
       generate(lib, gen)
@@ -198,9 +206,11 @@ module SpinelMrbgem
     end
 
     # The mrbgem.rake that loads the gem's copy of spinel-mrbgem and has +setup+ generate the C at build time
-    # from +kernel+, a path relative to the gem's directory.
-    #: (String, Array[String], String, String) -> String
-    def rake(kernel, entries, name, license)
+    # from +kernel+, with +includes+ and +rbs+; each path is relative to the gem's directory.
+    #: (String, Array[String], String, String, ?includes: Array[String], ?rbs: String?) -> String
+    def rake(kernel, entries, name, license, includes: [], rbs: nil)
+      path = ->(rel) { "File.join(__dir__, #{rel.inspect})" }
+      roots = [*(", includes: [#{includes.map(&path).join(', ')}]" unless includes.empty?), *(", rbs: #{path.(rbs)}" if rbs)].join
       <<~RUBY
         $LOAD_PATH.unshift(File.join(__dir__, "spinel_mrbgem")) unless $LOAD_PATH.include?(File.join(__dir__, "spinel_mrbgem"))
         require "spinel_mrbgem"
@@ -208,7 +218,7 @@ module SpinelMrbgem
           spec.license = #{license.inspect}
           spec.author = "spinel-mrbgem"
           spec.summary = #{"#{name}: Ruby compiled by spinel".inspect}
-          SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect})
+          SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}#{roots})
         end
       RUBY
     end

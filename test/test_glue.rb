@@ -47,4 +47,10 @@ class TestGlue < Test::Unit::TestCase
     error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::Glue.source(Fixtures.library([Fixtures.entry("sum", "sp_int", "sp_IntArray *")])) }
     assert_equal "Calc.sum has sp_IntArray *, which crosses no contract spinel-mrbgem writes", error.message
   end
+
+  def test_tells_whether_an_entry_crosses_the_contract
+    carries = ->(ret, *params) { SpinelMrbgem::Glue.carries?(Fixtures.entry("m", ret, *params)) }
+    assert_equal [true, true, true, true], [carries.("sp_int", "sp_String *", "sp_bool"), carries.("void", "sp_float"), carries.("sp_oint"), carries.("sp_ofloat")]
+    assert_equal [false, false, false], [carries.("sp_RbVal", "sp_int"), carries.("sp_int", "sp_RbVal"), carries.("void", "sp_oint")]
+  end
 end

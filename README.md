@@ -21,6 +21,7 @@ spinel-mrbgem uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit
 | Run a kernel fully native, as spinel compiles it | spinel-mrbgem |
 | Speed up code on the mruby/c VM | spinel-mrbgem |
 | Call a kernel from C | spinel-mrbgem (typed entries) |
+| Run a rubygem's module methods natively | spinel-mrbgem (`--gem`) |
 | Run a kernel on another core | picoruby-multicore (`spec.kernel`) |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
 
@@ -44,6 +45,7 @@ ruby spinel-mrbgem.rb kernel.rb Calc.add Calc.greet -o calc -d build
 - **Arguments**: the kernel file, then each exported method as `Module.method`.
 - **`-o NAME`**: the gem name (`picoruby-NAME`) and the C prefix. The default is the kernel's basename.
 - **`-d DIR`**: the output directory. The default is `.`.
+- **`--rbs DIR`**: a directory of RBS signatures for the kernel's methods. Repeat it for more directories.
 - **`--license ID`**: `spec.license`. The default is `MIT`.
 
 ### The kernel
@@ -104,7 +106,32 @@ A firmware that links `libmruby.a` with its own build system links the library t
 
 The gem's `kernel/` holds the Ruby files spinel loads and each directory under the kernel's directory
 that an `-I` or `-L` flag names, at the same relative path, so `File.expand_path("hw", __dir__)`
-resolves in `kernel/` too.
+resolves in `kernel/` too. The `--rbs` directories go to `kernel/sig/`.
+
+### A rubygem
+
+```sh
+ruby spinel-mrbgem.rb --gem base64 -d build
+```
+
+`--gem NAME` takes the place of the kernel file. The kernel is a `require` of the installed gem `NAME`
+(`require "a/b"` for a gem named `a-b` without an `a-b.rb`), and spinel compiles the gem with its
+runtime dependencies. A default gem of Ruby is refused.
+
+- **Entries**: list them as for a kernel, or list none to take the gem's module methods: the public
+  singleton methods, defined in the gem's files, of each top-level module that the `require` defines,
+  whose parameters are all required positional ones. Of these, spinel-mrbgem keeps the ones that cross
+  the contract and prints them on stdout, and names each one it leaves out on stderr.
+- **Types**: spinel types the methods from the `sig/` of the gem and of its dependencies, and from each
+  `--rbs DIR`. A method that no signature types and no code of the gem calls takes untyped values and
+  is left out.
+- **Arguments cross by copy**: spinel refuses a method that changes its argument, as `s.squeeze!` does,
+  and spinel-mrbgem leaves it out.
+- **Defaults**: `-o` is the gem's name with each `-` as `_`, and `--license` is the gem's license.
+
+The gem's `kernel/` holds `<name>.rb` with the `require`, the gem's files that spinel loads in
+`load_path/<i>/` (one directory for each require path of the gem and its dependencies), and the
+signatures in `sig/`.
 
 ### The gem
 
@@ -181,7 +208,7 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 
 | Call | Gives |
 |---|---|
-| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings |
+| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, and `rbs` is a directory of RBS signatures |
 | `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir` |
 | `SpinelMrbgem::Mrbgem.machine_flags(build)` | the `-m` flags (without `-mllvm`) and the `--target=` flag of an mruby build's compiler flags |
 | `SpinelMrbgem::Mrbgem.target_cc(build)` | the `cc:` for an mruby build: its C compiler with those flags |
@@ -189,6 +216,8 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 | `SpinelMrbgem::Mrbgem.add_flags(cc, lib, dir)` | the mruby compiler `cc` with those added, a newlib library's layer ahead of its own include paths |
 | `SpinelMrbgem::Mrbgem.link(spec, lib, stub)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive from the object `stub`, which the caller's compile rule builds from `dir/src/newlib/sp_newlib.c` |
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
+| `SpinelMrbgem::Glue.carries?(entry)` | whether each argument and the return of an entry cross the contract |
+| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories) and `entries` (its module methods, as `--gem` takes them) |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.
 

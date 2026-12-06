@@ -14,6 +14,11 @@ module Fixtures
   CALC = File.expand_path("fixtures/calc.rb", __dir__)
   CALC_ENTRIES = %w[Calc.add Calc.half Calc.greet Calc.even? Calc.check Calc.nully Calc.blen Calc.ignore Calc.slot Calc.count].freeze
   CALL_HOST = File.expand_path("fixtures/call_host.c", __dir__)
+  GEM_HOME = File.expand_path("fixtures/gem_home", __dir__)
+  TINY_TEXT = File.join(GEM_HOME, "gems/tiny-text-0.1.0")
+  Gems = Struct.new(:specs) do
+    def find_by_name(name) = specs.find { _1.name == name } || raise(Gem::MissingSpecError.new(name, nil))
+  end
 
   def entry(name, ret, *params, mod: "Calc", cname: "sp_#{mod}_s_#{name}") = SpinelMrbgem::Entry.new(mod:, name:, cname:, ret:, params:)
 
@@ -28,6 +33,15 @@ module Fixtures
   def calc_gem(dir, *flags)
     SpinelMrbgem::CLI.run([CALC, *CALC_ENTRIES, "-d", dir, *flags], spinel: SpinelMrbgem::Spinel.new(bin: spinel))
     File.join(dir, "picoruby-calc")
+  end
+
+  def tiny_text_spec = Gem::Specification.load(File.join(GEM_HOME, "specifications/tiny-text-0.1.0.gemspec"))
+
+  def gems = Gems.new([tiny_text_spec])
+
+  def tiny_text_gem(dir, *flags)
+    SpinelMrbgem::CLI.run(["--gem", "tiny-text", "-d", dir, *flags], spinel: SpinelMrbgem::Spinel.new(bin: spinel), gems:)
+    File.join(dir, "picoruby-tiny_text")
   end
 
   def calc_tree(dir, cc: nil)

@@ -1,40 +1,99 @@
+require "fileutils"
+require "tmpdir"
+
 module SpinelMrbgem
-  # `spinel-mrbgem <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id]`
+  # `spinel-mrbgem (<kernel.rb> <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]`
   module CLI
     module_function
 
-    USAGE = "usage: spinel-mrbgem <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id]".freeze
+    USAGE = "usage: spinel-mrbgem (<kernel.rb> <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
 
-    #: (Array[String], ?spinel: Spinel) -> Integer
-    def run(argv, spinel: Spinel.new)
+    # Writes the gem +argv+ describes. With --gem and no entries, the entries are the gem's module
+    # methods (Rubygem#entries), less those spinel refuses for changing an argument and those whose
+    # types cross no contract. The license is --license's, else the rubygem's, else MIT. +gems+ finds
+    # an installed gem's Gem::Specification by name.
+    #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
+    def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
-      lib = spinel.compile(opts[:kernel], opts[:entries], name: opts[:name])
-      Dir.mktmpdir { |tmp| Mrbgem.generate(lib, tmp) }
-      dir = Mrbgem.write(lib, opts[:kernel], opts[:out_dir], spinel:, license: opts[:license])
-      puts "wrote #{dir} (#{lib.entries.length} entries)"
+      Dir.mktmpdir do |tmp|
+        tmp = File.realpath(tmp)
+        gem = opts[:gem] && rubygem(gems, opts[:gem])
+        kernel = opts[:kernel] || File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, "require #{gem.feature.inspect}\n") }
+        includes = gem ? gem.includes : []
+        rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
+        auto = opts[:entries].empty?
+        entries = auto ? gem.entries : opts[:entries]
+        raise Error, "#{gem.spec.full_name} defines no public module method that takes required arguments only" if entries.empty?
+        lib = compile(spinel, kernel, entries, auto, name: opts[:name], includes:, rbs:)
+        lib = carried(lib, gem) if auto
+        Dir.mktmpdir { |t| Mrbgem.generate(lib, t) }
+        license = opts[:license] || gem&.spec&.license || "MIT"
+        dir = Mrbgem.write(lib, kernel, opts[:out_dir], spinel:, license:, includes:, rbs:)
+        puts "wrote #{dir} (#{lib.entries.length} entries)"
+      end
       0
     end
 
-    #: (Array[String]) -> { kernel: String, entries: Array[String], name: String, out_dir: String, license: String }
+    #: (Array[String]) -> { kernel: String?, gem: String?, entries: Array[String], name: String, out_dir: String, license: String?, rbs: Array[String] }
     def parse(argv)
-      flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license }
-      opts = { out_dir: ".", license: "MIT" }
+      flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license, "--gem" => :gem, "--rbs" => :rbs }
+      opts = { gem: nil, out_dir: ".", license: nil, rbs: [] }
       words = []
       args = argv.dup
       while (arg = args.shift)
         raise Error, "unknown option #{arg}\n#{USAGE}" if arg.start_with?("-") && !flags.key?(arg)
         next words << arg unless flags.key?(arg)
-        opts[flags[arg]] = args.shift or raise Error, "#{arg} needs a value\n#{USAGE}"
+        value = args.shift or raise Error, "#{arg} needs a value\n#{USAGE}"
+        flags[arg] == :rbs ? opts[:rbs] << value : opts[flags[arg]] = value
       end
-      kernel, *entries = words
-      raise Error, USAGE if kernel.nil? || entries.empty?
+      kernel, *entries = opts[:gem] ? [nil, *words] : words
+      raise Error, USAGE if !opts[:gem] && (kernel.nil? || entries.empty?)
       bad = entries.grep_v(/\A[A-Z]\w*\.\w+[?!]?\z/)
       raise Error, "entries must be Module.method: #{bad.join(', ')}" unless bad.empty?
       twice = entries.tally.select { |_, n| n > 1 }.keys
       raise Error, "entries listed more than once: #{twice.join(', ')}" unless twice.empty?
-      opts[:name] ||= File.basename(kernel, ".rb")
+      opts[:name] ||= opts[:gem] ? opts[:gem].tr("-", "_") : File.basename(kernel, ".rb")
       raise Error, "#{opts[:name]} must be a C identifier" unless opts[:name].match?(/\A[A-Za-z_]\w*\z/)
       opts.merge(kernel:, entries:)
+    end
+
+    #: (untyped, String) -> Rubygem
+    def rubygem(gems, name)
+      Rubygem.new(gems.find_by_name(name))
+    rescue Gem::MissingSpecError
+      raise Error, "gem #{name} is not installed"
+    end
+
+    # Copies each of +dirs+ to `<dest>/<i>` and returns +dest+, or nil when +dirs+ is empty.
+    #: (Array[String], String) -> String?
+    def stage(dirs, dest)
+      return nil if dirs.empty?
+      FileUtils.mkdir_p(dest)
+      dirs.each_with_index { |d, i| FileUtils.cp_r(d, File.join(dest, i.to_s)) }
+      dest
+    end
+
+    # +lib+ with the entries whose types cross the contract; each other entry is named on stderr, and
+    # the entries kept on stdout.
+    #: (Library, Rubygem) -> Library
+    def carried(lib, gem)
+      kept, left = lib.entries.partition { Glue.carries?(_1) }
+      left.each { warn "left out #{_1.mod}.#{_1.name}: spinel types it (#{_1.params.join(', ')}) -> #{_1.ret}, which crosses no contract; give its RBS signature with --rbs DIR" }
+      raise Error, "no module method of #{gem.spec.full_name} crosses the contract; give their RBS signatures with --rbs DIR" if kept.empty?
+      puts "entries: #{kept.map { "#{_1.mod}.#{_1.name}" }.join(' ')}"
+      lib.with(entries: kept)
+    end
+
+    # Compiles +entries+; when +auto+, an entry spinel refuses for changing its argument is left out
+    # and named on stderr.
+    #: (Spinel, String, Array[String], bool, **untyped) -> Library
+    def compile(spinel, kernel, entries, auto, **opts)
+      spinel.compile(kernel, entries, **opts)
+    rescue Error => e
+      bad = e.message[/--ext: (\S+) mutates its parameter/, 1]
+      raise unless auto && entries.include?(bad) && entries != [bad]
+      warn "left out #{bad}: spinel refuses it for changing its argument"
+      compile(spinel, kernel, entries - [bad], auto, **opts)
     end
   end
 end

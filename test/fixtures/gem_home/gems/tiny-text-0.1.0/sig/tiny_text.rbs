@@ -1,0 +1,12 @@
+module TinyText
+  def self?.shout: (String s) -> String
+  def self?.vowels: (String s) -> Integer
+  def self?.ratio: (Float a, Float b) -> Float
+  def self?.squeeze: (String s) -> String
+  def self?.pad: (String s, ?width: Integer) -> String
+  def self?.secret: (Integer n) -> Integer
+
+  module Count
+    def self.vowels: (String s) -> Integer
+  end
+end

@@ -44,6 +44,11 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       run_gem(vm, bin, config, "calc", CALC_PROGRAM) { |dir| Fixtures.calc_gem(dir) }
     end
 
+    define_method("test_a_rubygem_builds_into_#{vm}_and_runs") do
+      program = %(print TinyText.shout("hi"), " ", TinyText.vowels("banana"), " ", TinyText.ratio(1.0, 4.0), " ", TinyText.ratio(3, 4), "\n")
+      run_gem(vm, bin, config, "tiny_text", program, expected: "HI! 3 0.25 0.75\n") { |dir| Fixtures.tiny_text_gem(dir) }
+    end
+
     define_method("test_a_kernel_s_c_dependencies_reach_the_#{vm}_build") do
       run_gem(vm, bin, config, "native", %(print Native.mag(4), " ", Native.mag(-2), " ", Native.b64("hi"), "\n"), expected: "43 -17 aGk=\n") do |dir|
         system("cc", "-DHW_BOARD=3", "-I#{HW}", "-c", "#{HW}/hw.c", "-o", "#{dir}/hw.o", exception: true)
