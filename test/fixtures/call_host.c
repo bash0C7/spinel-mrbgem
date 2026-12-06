@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include "suppify/calc.h"
+#include "spinel_mrbgem/calc.h"
 static void raised(const char *label, int r) {
   printf("%s raised %d %s: %s\n", label, r, calc_error_class(), calc_error_message());
 }

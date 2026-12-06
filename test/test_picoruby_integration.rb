@@ -4,7 +4,6 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
   ROOT = ENV.fetch("PICORUBY_ROOT", "")
   NATIVE = File.expand_path("fixtures/native.rb", __dir__)
   HW = File.expand_path("fixtures/hw", __dir__)
-  INSTANCES_HOST = File.expand_path("fixtures/instances_host.c", __dir__)
 
   CALC_PROGRAM = <<~RUBY
     print Calc.add(2, 3), " ", Calc.half(5.0), " ", Calc.half(3), " ", Calc.greet("world"), " "
@@ -49,36 +48,18 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       run_gem(vm, bin, config, "native", %(print Native.mag(4), " ", Native.mag(-2), " ", Native.b64("hi"), "\n"), expected: "43 -17 aGk=\n") do |dir|
         system("cc", "-DHW_BOARD=3", "-I#{HW}", "-c", "#{HW}/hw.c", "-o", "#{dir}/hw.o", exception: true)
         system("ar", "rcs", "#{dir}/libhw.a", "#{dir}/hw.o", exception: true)
-        Suppify::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
         File.join(dir, "picoruby-native")
       end
     end
   end
 
-  def test_the_vm_and_a_worker_run_one_kernel_at_once
-    instances = lambda do |dir|
-      built = "#{dir}/build/host/mrbgems/picoruby-calc"
-      out, = Open3.capture2e("nm", "-g", "--defined-only", "#{built}/instances/calc_w1.o")
-      defined = out.lines.map { _1.split[-1].delete_prefix(RUBY_PLATFORM.include?("darwin") ? "_" : "") }
-      assert_equal File.readlines("#{built}/gen/src/instances/calc_w1.exports", chomp: true).sort, defined.sort
-      libs = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-      out, status = Open3.capture2e("cc", "-O1", "-pthread", "-I#{built}/gen/include", INSTANCES_HOST, "#{dir}/build/host/lib/libmruby.a",
-                                    *libs, "-o", "#{dir}/instances")
-      assert status.success?, out
-      out, = Open3.capture2e("#{dir}/instances")
-      assert_equal "bad 0 0\n", out
-    end
-    run_gem(:mruby, *VMS[:mruby], "calc", %(print Calc.greet("vm"), "\\n"), expected: "hi, vm\n", check: instances) do |dir|
-      Fixtures.calc_gem(dir, "--workers", "1")
-    end
-  end
-
-  def test_a_second_suppify_gem_stops_the_build_by_name
+  def test_a_second_spinel_mrbgem_gem_stops_the_build_by_name
     omit("spinel and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || !File.exist?(File.join(ROOT, "Rakefile"))
     Dir.mktmpdir do |dir|
       capture_output do
         Fixtures.calc_gem(dir)
-        Suppify::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
       end
       File.write("#{dir}/build.rb", <<~RB)
         MRuby::Build.new do |conf|
@@ -91,14 +72,14 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build" },
                                     RbConfig.ruby, Gem.bin_path("rake", "rake"), chdir: ROOT)
       assert_false status.success?
-      assert_include out, "picoruby-calc and picoruby-native are both suppify gems in build host"
+      assert_include out, "picoruby-calc and picoruby-native are both spinel-mrbgem gems in build host"
     end
   end
 
   # Builds PicoRuby for +vm+ with the gem the block writes into a temporary directory,
-  # then runs +program+ on it (after `require "<name>"` on mruby/c) and hands the directory to +check+.
-  #: (Symbol, String, String, String, String, ?expected: String, ?check: (^(String) -> void)?) { (String) -> String } -> void
-  def run_gem(vm, bin, config, name, program, expected: CALC_EXPECTED, check: nil)
+  # then runs +program+ on it (after `require "<name>"` on mruby/c).
+  #: (Symbol, String, String, String, String, ?expected: String) { (String) -> String } -> void
+  def run_gem(vm, bin, config, name, program, expected: CALC_EXPECTED)
     omit("spinel, cc and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty? || !File.exist?(File.join(ROOT, "Rakefile"))
     Dir.mktmpdir do |dir|
       gem = nil
@@ -117,7 +98,6 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       File.write("#{dir}/prog.rb", (vm == :mrubyc ? %(require "#{name}"\n) : "") + program)
       out, = Open3.capture2e("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
       assert_equal expected, out
-      check&.call(dir)
     end
   end
 end

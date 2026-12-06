@@ -5,7 +5,7 @@ class TestExampleIntegration < Test::Unit::TestCase
   EXAMPLE = File.expand_path("../examples/accumulator", __dir__)
   ENTRIES = %w[Acc.add Acc.at Acc.label Acc.reset].freeze
   PROG_OUT = "slot 0: 3.0|3.0|TypeError: can't convert nil into Float|0.0\n"
-  MAIN_OUT = "vm 100000.0 worker 200000.0 bad 0 0\npast the end 1 TypeError\n"
+  MAIN_OUT = "sum 100000.0 bad 0\npast the end 1 TypeError\n"
   BOARD = %w[-mcpu=cortex-a9 -marm -ffunction-sections -fdata-sections].freeze
 
   VMS = {
@@ -48,9 +48,8 @@ class TestExampleIntegration < Test::Unit::TestCase
         assert_equal PROG_OUT, out
         next unless vm == :mruby
         built = "#{dir}/build/host/mrbgems/picoruby-acc"
-        assert_sealed("nm", "#{built}/instances/acc_w1.o", built, RUBY_PLATFORM.include?("darwin") ? "_" : "")
         libs = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-        link("cc", "-O1", "-pthread", "-DEXAMPLE_THREADS", "-I#{built}/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs, "-o", "#{dir}/main")
+        link("cc", "-O1", "-I#{built}/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs, "-o", "#{dir}/main")
         assert_runs(["#{dir}/main"])
       end
     end
@@ -74,7 +73,6 @@ class TestExampleIntegration < Test::Unit::TestCase
         end
       RB
       built = "#{dir}/build/board/mrbgems/picoruby-acc"
-      assert_sealed("arm-none-eabi-nm", "#{built}/instances/acc_w1.o", built, "")
       link("arm-none-eabi-gcc", *BOARD, "-Wl,--gc-sections", "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-I#{built}/gen/include", "#{EXAMPLE}/main.c",
            "#{dir}/build/board/lib/libmruby.a", "-lc", "-lm", "-o", "#{dir}/main.elf")
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
@@ -82,12 +80,12 @@ class TestExampleIntegration < Test::Unit::TestCase
     end
   end
 
-  # Writes the example's gem, which builds a VM instance and one sealed worker instance, into +dir+.
+  # Writes the example's gem into +dir+.
   #: (String) -> String
   def generate(dir)
     capture_output do
-      Suppify::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir, "--workers", "1"],
-                       spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+      SpinelMrbgem::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir],
+                       spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
     end
     File.join(dir, "picoruby-acc")
   end
@@ -106,20 +104,10 @@ class TestExampleIntegration < Test::Unit::TestCase
     assert status.success?, out
   end
 
-  # The sealed worker object defines no global beyond its exports file.
-  #: (String, String, String, String) -> void
-  def assert_sealed(nm, object, built, prefix)
-    out, = Open3.capture2e(nm, "-g", "--defined-only", object)
-    exports = File.readlines("#{built}/gen/src/instances/acc_w1.exports", chomp: true)
-    assert_equal exports.sort, out.lines.map { _1.split[-1].delete_prefix(prefix) }.sort
-  end
-
-  # The two instances keep their own sums; pointing the worker at the VM instance mixes them.
+  # The C program calls the kernel through its typed entries and prints what it summed.
   #: (Array[String]) -> void
   def assert_runs(cmd)
     out, = Open3.capture2e(*cmd)
     assert_equal MAIN_OUT, out
-    out, = Open3.capture2e(*cmd, "shared")
-    assert_not_equal MAIN_OUT, out
   end
 end
