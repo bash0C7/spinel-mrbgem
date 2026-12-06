@@ -1,4 +1,4 @@
-module Suppify
+module SpinelMrbgem
   # Renders binding.c: a Library's entries as module methods of the VM the PicoRuby build selects,
   # mruby/c under PICORB_VM_MRUBYC and mruby otherwise. It reaches the kernel through the plain C
   # contract alone (Glue.header).
@@ -10,7 +10,7 @@ module Suppify
       <<~C
         #include <stdbool.h>
         #include <string.h>
-        #include "suppify/#{lib.name}.h"
+        #include "spinel_mrbgem/#{lib.name}.h"
         #if defined(PICORB_VM_MRUBYC)
         #{Mrubyc.render(lib)}
         #else

@@ -1,11 +1,11 @@
 ---
 name: spinel-tracking
-description: Use when checking whether suppify still tracks matz/spinel's current upstream, or when advancing spinel.pin to a newer spinel commit. Applies to this repo (suppify) only — downstream consumers (e.g. R2P2-darwin) have their own pin and their own tracking skill.
+description: Use when checking whether spinel-mrbgem still tracks matz/spinel's current upstream, or when advancing spinel.pin to a newer spinel commit. Applies to this repo (spinel-mrbgem) only — downstream consumers (e.g. R2P2-darwin) have their own pin and their own tracking skill.
 ---
 
-# spinel-tracking: keep suppify verified against one spinel commit
+# spinel-tracking: keep spinel-mrbgem verified against one spinel commit
 
-`spinel.pin` names the one commit of matz/spinel suppify is verified against. spinel is an
+`spinel.pin` names the one commit of matz/spinel spinel-mrbgem is verified against. spinel is an
 external tool; `rakelib/spinel.rake` clones it into a temporary directory to verify a ref.
 
 ## Rake tasks
@@ -24,11 +24,11 @@ rake spinel:bump_pin[<ref>]     # check_pin[<ref>], then write spinel.pin when i
    names the spinel ref and any change it took to reach green.
 4. **When red**, read the kept clone's actual output before changing code:
    - **A CLI flag or report line changed**: compare `spinel --help` and `spinel --print-build`
-     with `Spinel#compile` and `Spinel#build_report` (`lib/suppify/spinel.rb`).
+     with `Spinel#compile` and `Spinel#build_report` (`lib/spinel_mrbgem/spinel.rb`).
    - **An entry's C type is new**: compare the generated `<name>_spinel.h` with `TYPES`
-     (`lib/suppify/glue.rb`).
+     (`lib/spinel_mrbgem/glue.rb`).
    - **A runtime file moved or was added**: compare the clone's `lib/` with
-     `Mrbgem::RUNTIME` (`lib/suppify/mrbgem.rb`).
+     `Mrbgem::RUNTIME` (`lib/spinel_mrbgem/mrbgem.rb`).
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
      `SP_GC_ROOT`, `SP_STR_HDL`, `sp_str_from_bytes`, `sp_str_byte_len`, `<name>_spinel_try`)
      with the clone's `lib/spinel_rt.h`.
@@ -52,5 +52,5 @@ fails when a test is omitted. After pushing the commit that changes `spinel.pin`
 
 ## Downstream
 
-A consumer that pins both spinel and suppify advances suppify's pin first, after it is
+A consumer that pins both spinel and spinel-mrbgem advances spinel-mrbgem's pin first, after it is
 verified green here, then re-verifies its own kernels against that pair.

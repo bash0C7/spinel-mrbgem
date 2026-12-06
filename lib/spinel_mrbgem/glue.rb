@@ -1,4 +1,4 @@
-module Suppify
+module SpinelMrbgem
   # How a spinel C type crosses the library's contract.
   #   kind: :int, :float, :bool, :str or :void
   #   c:    the plain C type the contract states it in
@@ -30,7 +30,7 @@ module Suppify
 
     #: (String, String) -> Type
     def type(entry, c)
-      TYPES.fetch(c) { raise Error, "#{entry} has #{c}, which crosses no contract suppify writes" }
+      TYPES.fetch(c) { raise Error, "#{entry} has #{c}, which crosses no contract spinel-mrbgem writes" }
     end
 
     #: (Entry) -> [Array[Type], Type]
@@ -57,7 +57,7 @@ module Suppify
     # The public header: the entries of every instance.
     #: (Library, Array[Instance]) -> String
     def header(lib, instances)
-      guard = "SUPPIFY_#{lib.name.upcase}_H"
+      guard = "SPINEL_MRBGEM_#{lib.name.upcase}_H"
       decls = instances.map do |inst|
         n = inst.api
         "void #{n}_init(void);\n" \
@@ -88,7 +88,7 @@ module Suppify
       <<~C
         #include <string.h>
         #include "#{lib.name}_spinel.h"
-        #include "suppify/#{lib.name}.h"
+        #include "spinel_mrbgem/#{lib.name}.h"
 
         static char sx_cls[64];
         static char sx_msg[256];

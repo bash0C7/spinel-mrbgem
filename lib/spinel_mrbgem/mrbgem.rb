@@ -1,7 +1,7 @@
 require "fileutils"
 require "tmpdir"
 
-module Suppify
+module SpinelMrbgem
   # Writes the PicoRuby mrbgem directory of a kernel and generates its C when the gem is built.
   module Mrbgem
     module_function
@@ -19,7 +19,7 @@ module Suppify
     end
 
     # Writes `picoruby-<name>/` for +lib+, compiled from +kernel+, under +out_dir+ and returns its path.
-    # The gem holds the kernel's files, a copy of suppify, a copy of the +glue+ file under glue/, an
+    # The gem holds the kernel's files, a copy of spinel-mrbgem, a copy of the +glue+ file under glue/, an
     # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build.
     #: (Library, String, String, ?license: String, ?vm: bool, ?workers: Integer, ?glue: String?, ?spinel: Spinel) -> String
     def write(lib, kernel, out_dir, license: "MIT", vm: true, workers: 0, glue: nil, spinel: Spinel.new)
@@ -28,7 +28,7 @@ module Suppify
       dir = File.join(out_dir, "picoruby-#{name}")
       FileUtils.rm_rf(dir)
       kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"))
-      vendor_suppify(File.join(dir, "suppify"))
+      vendor_spinel_mrbgem(File.join(dir, "spinel_mrbgem"))
       if glue
         FileUtils.mkdir_p(File.join(dir, "glue"))
         FileUtils.cp(glue, File.join(dir, "glue"))
@@ -57,7 +57,7 @@ module Suppify
       raise Error, "a gem with no VM methods needs a worker" unless primary
       Dir.mktmpdir do |tmp|
         src = File.join(tmp, "src")
-        FileUtils.mkdir_p([File.join(src, "mruby"), File.join(src, "spinel"), File.join(src, "instances"), File.join(tmp, "include", "suppify")])
+        FileUtils.mkdir_p([File.join(src, "mruby"), File.join(src, "spinel"), File.join(src, "instances"), File.join(tmp, "include", "spinel_mrbgem")])
         vendor_runtime(lib.runtime_dir, src)
         vendor_newlib(lib.runtime_dir, File.join(src, "newlib")) if lib.newlib
         lib.sources.each { |f| FileUtils.cp(f, src) }
@@ -69,7 +69,7 @@ module Suppify
           File.write(File.join(src, "instances", "#{inst.api}.exports"), Glue.exports(lib, inst).join("\n") + "\n")
         end
         File.write(File.join(src, "binding.c"), vm ? Binding.render(lib) : Binding.stubs(lib))
-        File.write(File.join(tmp, "include", "suppify", "#{lib.name}.h"), Glue.header(lib, [primary, *sealed]))
+        File.write(File.join(tmp, "include", "spinel_mrbgem", "#{lib.name}.h"), Glue.header(lib, [primary, *sealed]))
         if glue
           FileUtils.mkdir_p(File.join(src, "glue"))
           glue.(lib, [primary, *sealed], File.join(src, "glue"))
@@ -118,13 +118,13 @@ module Suppify
       File.join(dest, File.basename(kernel))
     end
 
-    # Copies suppify's lib directory to +dest+.
+    # Copies spinel-mrbgem's lib directory to +dest+.
     #: (String) -> void
-    def vendor_suppify(dest)
+    def vendor_spinel_mrbgem(dest)
       lib = File.expand_path("..", __dir__)
-      FileUtils.mkdir_p(File.join(dest, "suppify"))
-      FileUtils.cp(File.join(lib, "suppify.rb"), dest)
-      FileUtils.cp(Dir[File.join(lib, "suppify", "*.rb")], File.join(dest, "suppify"))
+      FileUtils.mkdir_p(File.join(dest, "spinel_mrbgem"))
+      FileUtils.cp(File.join(lib, "spinel_mrbgem.rb"), dest)
+      FileUtils.cp(Dir[File.join(lib, "spinel_mrbgem", "*.rb")], File.join(dest, "spinel_mrbgem"))
     end
 
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
@@ -135,7 +135,7 @@ module Suppify
     def setup(spec, kernel:, entries:, name:, vm:, workers:, glue:, spinel: Spinel.new)
       build = spec.build
       other = GEMS[build.name] ||= spec.name
-      raise Error, "#{other} and #{spec.name} are both suppify gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
+      raise Error, "#{other} and #{spec.name} are both spinel-mrbgem gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
       lib = spinel.compile(kernel, entries, name:, cc: build.cc.command)
       gen = File.join(spec.build_dir, "gen")
       hook = glue && Object.new.instance_eval(File.read(glue), glue)
@@ -237,19 +237,19 @@ module Suppify
       end
     end
 
-    # The mrbgem.rake that loads the gem's copy of suppify and has +setup+ generate the C at build time
+    # The mrbgem.rake that loads the gem's copy of spinel-mrbgem and has +setup+ generate the C at build time
     # from +kernel+, a path relative to the gem's directory.
     #: (String, Array[String], String, String, bool, Integer, String?) -> String
     def rake(kernel, entries, name, license, vm, workers, glue)
       glue_arg = glue ? "File.join(__dir__, #{glue.inspect})" : "nil"
       <<~RUBY
-        $LOAD_PATH.unshift(File.join(__dir__, "suppify")) unless $LOAD_PATH.include?(File.join(__dir__, "suppify"))
-        require "suppify"
+        $LOAD_PATH.unshift(File.join(__dir__, "spinel_mrbgem")) unless $LOAD_PATH.include?(File.join(__dir__, "spinel_mrbgem"))
+        require "spinel_mrbgem"
         MRuby::Gem::Specification.new(#{"picoruby-#{name}".inspect}) do |spec|
           spec.license = #{license.inspect}
-          spec.author = "suppify"
+          spec.author = "spinel-mrbgem"
           spec.summary = #{"#{name}: Ruby compiled by spinel".inspect}
-          Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}, vm: #{vm.inspect}, workers: #{workers.inspect}, glue: #{glue_arg})
+          SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, #{kernel.inspect}), entries: #{entries.inspect}, name: #{name.inspect}, vm: #{vm.inspect}, workers: #{workers.inspect}, glue: #{glue_arg})
         end
       RUBY
     end

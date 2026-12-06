@@ -1,10 +1,10 @@
-module Suppify
-  # `suppify <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id]
+module SpinelMrbgem
+  # `spinel-mrbgem <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id]
   #  [--no-vm] [--workers k] [--glue file.rb]`
   module CLI
     module_function
 
-    USAGE = "usage: suppify <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id] " \
+    USAGE = "usage: spinel-mrbgem <kernel.rb> <Mod.method>... [-o name] [-d out_dir] [--license id] " \
             "[--no-vm] [--workers k] [--glue file.rb]".freeze
 
     #: (Array[String], ?spinel: Spinel) -> Integer

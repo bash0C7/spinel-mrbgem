@@ -2,10 +2,10 @@ require "json"
 require "open3"
 require "tmpdir"
 
-module Suppify
+module SpinelMrbgem
   # One exported module method: its Ruby name, its C name and the C signature spinel's header states.
   Entry = Data.define(:mod, :name, :cname, :ret, :params) do
-    # The suffix of every C function suppify generates for this entry (`K.even?` is `K_even_p`).
+    # The suffix of every C function spinel-mrbgem generates for this entry (`K.even?` is `K_even_p`).
     #: () -> String
     def func = "#{mod}_#{cname.delete_prefix("sp_#{mod}_s_")}"
   end

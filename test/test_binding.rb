@@ -5,13 +5,13 @@ class TestBinding < Test::Unit::TestCase
                               Fixtures.entry("greet", "const char *", "sp_String *"),
                               Fixtures.entry("go", "void", mod: "Run")])
 
-  def render = Suppify::Binding.render(lib)
+  def render = SpinelMrbgem::Binding.render(lib)
 
   def test_the_vm_is_chosen_by_the_picoruby_build
     c = render
-    assert_include c, %(#include "suppify/calc.h")
+    assert_include c, %(#include "spinel_mrbgem/calc.h")
     assert_match(/#if defined\(PICORB_VM_MRUBYC\)\n#include <mrubyc.h>.*#else\n#include <mruby.h>/m, c)
-    assert_not_include c, "spinel"
+    assert_not_include c.sub(%(#include "spinel_mrbgem/calc.h"), ""), "spinel"
   end
 
   def test_mruby_registers_module_methods_through_the_plain_c_entries

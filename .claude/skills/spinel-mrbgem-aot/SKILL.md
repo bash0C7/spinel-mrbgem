@@ -1,22 +1,22 @@
 ---
-name: suppify-aot
-description: Use when adding spinel-native acceleration (via suppify) to a hot method in an existing PicoRuby project (mruby or mruby/c VM, e.g. R2P2 firmware), while keeping the interpreted version in-tree so the two can be benchmarked and switched with a single toggle.
+name: spinel-mrbgem-aot
+description: Use when adding spinel-native acceleration (via spinel-mrbgem) to a hot method in an existing PicoRuby project (mruby or mruby/c VM, e.g. R2P2 firmware), while keeping the interpreted version in-tree so the two can be benchmarked and switched with a single toggle.
 ---
 
-# suppify-aot: accelerate a PicoRuby kernel, keep the interpreter for comparison
+# spinel-mrbgem-aot: accelerate a PicoRuby kernel, keep the interpreter for comparison
 
 One plain-Ruby kernel file is the single source of truth. The interpreter runs it as the
-baseline, and suppify compiles it into a native mrbgem. Both expose the same module
+baseline, and spinel-mrbgem compiles it into a native mrbgem. Both expose the same module
 methods, so the call sites stay the same.
 
 ## 1. Choose the tool
 
-Follow the guide in suppify's `README.md`:
+Follow the guide in spinel-mrbgem's `README.md`:
 
 - On the mruby VM, try picoruby-aot first (`g.aot = true` in the build_config) and measure it.
-- Use suppify when picoruby-aot measured too slow, on the mruby/c VM, or when C or a core with no VM calls the kernel.
+- Use spinel-mrbgem when picoruby-aot measured too slow, on the mruby/c VM, or when C or a core with no VM calls the kernel.
 
-suppify pays off for a method that is:
+spinel-mrbgem pays off for a method that is:
 
 - **compute-bound**: its loop waits on no I2C, SPI, serial or GC. Profile first.
 - **bulk per call**: each call pays a fixed boundary cost, so pass a count or a buffer and loop inside one call.
@@ -40,14 +40,14 @@ end
 ```
 
 The kernel reaches board C functions through spinel's `ffi_func` (with `ffi_lib` / `ffi_cflags`
-for the build). suppify passes those settings into the gem.
+for the build). spinel-mrbgem passes those settings into the gem.
 
-A firmware links one suppify gem, so all of its kernels go into this one file.
+A firmware links one spinel-mrbgem gem, so all of its kernels go into this one file.
 
 ## 3. Generate the gem
 
 ```sh
-SPINEL=/path/to/spinel ruby /path/to/suppify/suppify.rb kernel.rb Mykernel.run -o mykernel -d build
+SPINEL=/path/to/spinel ruby /path/to/spinel-mrbgem/spinel-mrbgem.rb kernel.rb Mykernel.run -o mykernel -d build
 ```
 
 The gem generates its C when the firmware is built, with that build's C compiler, so the firmware

@@ -1,17 +1,17 @@
-# CLAUDE.md — suppify
+# CLAUDE.md — spinel-mrbgem
 
-suppify = spinel のライブラリ出力（`--ext-init` / `--ext-entry`）で compile した Ruby kernel を、
+spinel-mrbgem = spinel のライブラリ出力（`--ext-init` / `--ext-entry`）で compile した Ruby kernel を、
 PicoRuby mrbgem（mruby VM / mruby/c VM 両対応）に包む外部ツール。
 kernel の plain C 契約（型付き entry）も同じ gem に入り、`--glue` で別の gem がその上に自分の C を足せる。
 使い方と picoruby-aot との使い分けは `README.md`。
 
 構成は 1関心=1ファイル:
 
-- `lib/suppify/spinel.rb` — spinel を呼び、`Entry` / `Library` を組み立てる
-- `lib/suppify/glue.rb` — C 契約: 公開 header（`include/suppify/<n>.h`）と glue TU
-- `lib/suppify/binding.rb` — mruby / mruby/c の module method（`binding.c`）
-- `lib/suppify/mrbgem.rb` — gem ディレクトリと `mrbgem.rake` の書き出し、build 時の C 生成（runtime の同梱を含む）と build 設定、呼び手ごとのインスタンス
-- `lib/suppify/cli.rb` — コマンドライン
+- `lib/spinel_mrbgem/spinel.rb` — spinel を呼び、`Entry` / `Library` を組み立てる
+- `lib/spinel_mrbgem/glue.rb` — C 契約: 公開 header（`include/spinel_mrbgem/<n>.h`）と glue TU
+- `lib/spinel_mrbgem/binding.rb` — mruby / mruby/c の module method（`binding.c`）
+- `lib/spinel_mrbgem/mrbgem.rb` — gem ディレクトリと `mrbgem.rake` の書き出し、build 時の C 生成（runtime の同梱を含む）と build 設定、呼び手ごとのインスタンス
+- `lib/spinel_mrbgem/cli.rb` — コマンドライン
 
 テストも同じ区切り（`test/test_{glue,binding,mrbgem,cli}.rb` + `test/test_*_integration.rb`）。
 
@@ -35,8 +35,8 @@ kernel の plain C 契約（型付き entry）も同じ gem に入り、`--glue`
 - **spinel への依存は「外部ツール参照」に限る** — git submodule / vendoring / subtree は禁止。
   spinel バイナリは `SPINEL` / `PATH` で発見し、runtime の場所は `spinel --print-build` から得る。
   spinel ソースはテスト時の ephemeral な pinned clone でのみ用意する。
-- **gem は kernel と suppify を同梱し、build のときに spinel（`SPINEL` / `PATH`）でその build の C compiler 向けに生成する** — spinel の出力は target ごとに違い、target が分かるのは build のときだけ。
-- **spinel の VM 非依存な仕事は spinel に任せる** — suppify は PicoRuby 向けの binding、C 契約、
+- **gem は kernel と spinel-mrbgem を同梱し、build のときに spinel（`SPINEL` / `PATH`）でその build の C compiler 向けに生成する** — spinel の出力は target ごとに違い、target が分かるのは build のときだけ。
+- **spinel の VM 非依存な仕事は spinel に任せる** — spinel-mrbgem は PicoRuby 向けの binding、C 契約、
   build 設定の受け渡しのみ持つ。ボード向け runtime 層は spinel の `lib/newlib`。
 - **spinelは常に1コミットへpinする**（`spinel.pin`）。pin 先は matz/spinel のコミット。追従は `spinel:latest` / `spinel:check_pin` /
   `spinel:bump_pin`（`rakelib/spinel.rake`）で行う — `check_pin` は検証のみ、`bump_pin` は

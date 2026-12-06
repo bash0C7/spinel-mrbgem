@@ -49,7 +49,7 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       run_gem(vm, bin, config, "native", %(print Native.mag(4), " ", Native.mag(-2), " ", Native.b64("hi"), "\n"), expected: "43 -17 aGk=\n") do |dir|
         system("cc", "-DHW_BOARD=3", "-I#{HW}", "-c", "#{HW}/hw.c", "-o", "#{dir}/hw.o", exception: true)
         system("ar", "rcs", "#{dir}/libhw.a", "#{dir}/hw.o", exception: true)
-        Suppify::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
         File.join(dir, "picoruby-native")
       end
     end
@@ -73,12 +73,12 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     end
   end
 
-  def test_a_second_suppify_gem_stops_the_build_by_name
+  def test_a_second_spinel_mrbgem_gem_stops_the_build_by_name
     omit("spinel and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || !File.exist?(File.join(ROOT, "Rakefile"))
     Dir.mktmpdir do |dir|
       capture_output do
         Fixtures.calc_gem(dir)
-        Suppify::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
       end
       File.write("#{dir}/build.rb", <<~RB)
         MRuby::Build.new do |conf|
@@ -91,7 +91,7 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build" },
                                     RbConfig.ruby, Gem.bin_path("rake", "rake"), chdir: ROOT)
       assert_false status.success?
-      assert_include out, "picoruby-calc and picoruby-native are both suppify gems in build host"
+      assert_include out, "picoruby-calc and picoruby-native are both spinel-mrbgem gems in build host"
     end
   end
 

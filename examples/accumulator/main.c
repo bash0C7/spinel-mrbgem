@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include "suppify/acc.h"
+#include "spinel_mrbgem/acc.h"
 #ifdef EXAMPLE_THREADS
 #include <pthread.h>
 #endif

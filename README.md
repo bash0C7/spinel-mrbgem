@@ -1,11 +1,11 @@
-# suppify
+# spinel-mrbgem
 
-suppify packs a Ruby kernel compiled by [spinel](https://github.com/matz/spinel) as a
+spinel-mrbgem packs a Ruby kernel compiled by [spinel](https://github.com/matz/spinel) as a
 PicoRuby mrbgem. The gem runs on both PicoRuby VMs: mruby (`conf.picoruby`)
 and mruby/c (`conf.femtoruby`). It also gives the kernel a plain C contract, so C code
 and callers with no Ruby VM can call it too.
 
-suppify uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbol-map`,
+spinel-mrbgem uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbol-map`,
 `--print-build`) and adds what PicoRuby needs:
 
 - **VM bindings**: each entry becomes a module method on the mruby and mruby/c VMs.
@@ -14,32 +14,32 @@ suppify uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbo
 - **Build settings**: the runtime defines, cflags and libraries spinel reports, plus the kernel's
   `ffi_lib` / `ffi_cflags`, go into the gem's build.
 
-## Choosing between picoruby-aot and suppify
+## Choosing between picoruby-aot and spinel-mrbgem
 
 | Need | Use |
 |---|---|
 | Speed up a gem on the mruby VM | picoruby-aot (`spec.aot = true`, or `g.aot = true` in your build_config) |
-| Run a kernel fully native, as spinel compiles it | suppify |
-| Speed up code on the mruby/c VM | suppify |
-| Call a kernel from C | suppify (typed entries) |
-| Call a kernel from a core with no VM | suppify with picoruby-multicore's glue |
+| Run a kernel fully native, as spinel compiles it | spinel-mrbgem |
+| Speed up code on the mruby/c VM | spinel-mrbgem |
+| Call a kernel from C | spinel-mrbgem (typed entries) |
+| Call a kernel from a core with no VM | spinel-mrbgem with picoruby-multicore's glue |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
 
 Start with picoruby-aot. Its methods stay ordinary VM methods that take and return VM
-objects, and it needs no extra build step. Use suppify for a kernel whose picoruby-aot
+objects, and it needs no extra build step. Use spinel-mrbgem for a kernel whose picoruby-aot
 time you have measured and found too slow.
 
 ## Requirements
 
 - Ruby 3.2 or later.
 - spinel from [matz/spinel](https://github.com/matz/spinel) at the commit in `spinel.pin`, built
-  (`make deps && make`). suppify finds it through `SPINEL` or `PATH`, and the gem needs it again
+  (`make deps && make`). spinel-mrbgem finds it through `SPINEL` or `PATH`, and the gem needs it again
   when it is built: the gem compiles the kernel for the C compiler of each build.
 
 ## Usage
 
 ```sh
-ruby suppify.rb kernel.rb Calc.add Calc.greet -o calc -d build
+ruby spinel-mrbgem.rb kernel.rb Calc.add Calc.greet -o calc -d build
 ```
 
 - **Arguments**: the kernel file, then each exported method as `Module.method`.
@@ -80,7 +80,7 @@ raises `TypeError`. spinel gives `Integer?` and `Float?` the same C types, so a 
 `Integer?` or `Float?` raises `TypeError` on `nil` too: the typed entries carry no `nil`.
 
 The kernel calls C through spinel's FFI (`ffi_func`, see spinel's `docs/FFI.md`) and uses spin
-packages through `require` (`base64`, `json`, `strscan`, ...). suppify carries what spinel's build
+packages through `require` (`base64`, `json`, `strscan`, ...). spinel-mrbgem carries what spinel's build
 needs into the gem:
 
 - **Compile flags** (`ffi_cflags` and spinel's own): `-I` and `-D` go to the gem's include paths
@@ -116,7 +116,7 @@ resolves in `kernel/` too.
 picoruby-calc/
   mrbgem.rake
   kernel/                 the kernel's files
-  suppify/                a copy of suppify
+  spinel_mrbgem/                a copy of spinel-mrbgem
   glue/                   a copy of the --glue file
   mrblib/calc.rb          the kernel's modules
   src/.keep               an empty file
@@ -126,7 +126,7 @@ The gem's build runs spinel with the build's C compiler and generates the C into
 `build/<target>/mrbgems/picoruby-calc/gen/`:
 
 ```
-include/suppify/calc.h  the C contract
+include/spinel_mrbgem/calc.h  the C contract
 src/binding.c           mruby and mruby/c methods
 src/calc_glue.c         typed entries
 src/calc_spinel.c/.h    spinel's output
@@ -146,9 +146,9 @@ conf.gem gemdir: "/path/to/build/picoruby-calc"
 On mruby, `Calc.add(2, 3)` works as soon as the VM starts. On mruby/c, call
 `require "calc"` first; this needs `picoruby-require`.
 
-A build links one suppify gem: spinel's runtime serves one compiled program, and each kernel
+A build links one spinel-mrbgem gem: spinel's runtime serves one compiled program, and each kernel
 is its own program. Put all of a build's kernels into one kernel file (a top file can
-`require_relative` the others). A second suppify gem stops the build with both gem names.
+`require_relative` the others). A second spinel-mrbgem gem stops the build with both gem names.
 
 ### Callers and instances
 
@@ -184,11 +184,11 @@ gem evaluates the file and calls the value of its last expression with
 `call(spec, lib, instances, dir)`:
 
 - `spec`: the gem's `MRuby::Gem::Specification`, for settings such as `spec.add_dependency`.
-- `lib`: the `Suppify::Library`. Each of `lib.entries` has `mod`, `name` and `func`; the typed entry
-  of instance `inst` is `<inst.api>_<func>`. `Suppify::Glue.types(entry)` gives its argument and
-  return `Suppify::Type`s, and `Suppify::Glue.signature(entry)` its RBS method type, such as
+- `lib`: the `SpinelMrbgem::Library`. Each of `lib.entries` has `mod`, `name` and `func`; the typed entry
+  of instance `inst` is `<inst.api>_<func>`. `SpinelMrbgem::Glue.types(entry)` gives its argument and
+  return `SpinelMrbgem::Type`s, and `SpinelMrbgem::Glue.signature(entry)` its RBS method type, such as
   `(Integer, Integer) -> Integer`.
-- `instances`: the `Suppify::Instance`s, each with `api` (the C prefix) and `worker` (`k`, or `nil`
+- `instances`: the `SpinelMrbgem::Instance`s, each with `api` (the C prefix) and `worker` (`k`, or `nil`
   for the VM's).
 - `dir`: the directory to write C files into. The gem compiles each one as its own object, outside
   the sealed instances.
@@ -196,7 +196,7 @@ gem evaluates the file and calls the value of its last expression with
 picoruby-multicore's glue gives worker 1 the kernel table its other core looks kernels up in:
 
 ```sh
-ruby suppify.rb kernel.rb Calc.add -o calc --workers 1 --glue /path/to/picoruby-multicore/suppify/glue.rb
+ruby spinel-mrbgem.rb kernel.rb Calc.add -o calc --workers 1 --glue /path/to/picoruby-multicore/spinel_mrbgem/glue.rb
 ```
 
 ```ruby
@@ -213,7 +213,7 @@ or an Integer. An Integer that `intptr_t` or the VM's Integer cannot hold raises
 
 ## The C contract
 
-`include/suppify/calc.h` uses plain C types only. It includes only `<stdbool.h>`, `<stddef.h>` and
+`include/spinel_mrbgem/calc.h` uses plain C types only. It includes only `<stdbool.h>`, `<stddef.h>` and
 `<stdint.h>`, so it works next to any VM's headers. A C caller outside the VM adds
 `build/<target>/mrbgems/picoruby-calc/gen/include` to its include path.
 

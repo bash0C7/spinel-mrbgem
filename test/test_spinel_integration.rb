@@ -3,7 +3,7 @@ require "test_helper"
 class TestSpinelIntegration < Test::Unit::TestCase
   def setup
     omit("spinel is not on PATH and SPINEL is unset") if Fixtures.spinel.empty?
-    @spinel = Suppify::Spinel.new(bin: Fixtures.spinel)
+    @spinel = SpinelMrbgem::Spinel.new(bin: Fixtures.spinel)
   end
 
   def test_reads_each_entry_signature_from_the_library_header
@@ -50,7 +50,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
   end
 
   def test_an_entry_the_kernel_does_not_define_fails
-    assert_raise(Suppify::Error) { @spinel.compile(Fixtures::CALC, %w[Calc.nope], name: "calc") }
+    assert_raise(SpinelMrbgem::Error) { @spinel.compile(Fixtures::CALC, %w[Calc.nope], name: "calc") }
   end
 
   def test_lists_the_files_a_kernel_loads
@@ -66,7 +66,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
       assert_equal "wrote #{dir}/picoruby-calc (10 entries)\n", out
       gem = File.join(dir, "picoruby-calc")
       assert_equal File.read(Fixtures::CALC), File.read(File.join(gem, "kernel/calc.rb"))
-      assert File.file?(File.join(gem, "suppify/suppify.rb"))
+      assert File.file?(File.join(gem, "spinel_mrbgem/spinel_mrbgem.rb"))
       assert_empty Dir[File.join(gem, "src", "*")]
     end
   end

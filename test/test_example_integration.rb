@@ -86,8 +86,8 @@ class TestExampleIntegration < Test::Unit::TestCase
   #: (String) -> String
   def generate(dir)
     capture_output do
-      Suppify::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir, "--workers", "1"],
-                       spinel: Suppify::Spinel.new(bin: Fixtures.spinel))
+      SpinelMrbgem::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir, "--workers", "1"],
+                       spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
     end
     File.join(dir, "picoruby-acc")
   end

@@ -1,7 +1,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
-#include "suppify/calc.h"
+#include "spinel_mrbgem/calc.h"
 typedef int (*greet_fn)(const char *, size_t, const char **, size_t *);
 typedef struct { greet_fn greet; const char *name; int bad; } caller;
 static void *run(void *p) {

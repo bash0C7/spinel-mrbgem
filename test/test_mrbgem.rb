@@ -49,7 +49,7 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   def teardown
-    Suppify::Mrbgem::GEMS.clear
+    SpinelMrbgem::Mrbgem::GEMS.clear
     Rake::Task.clear
     FileUtils.remove_entry(@tmp)
   end
@@ -57,12 +57,12 @@ class TestMrbgem < Test::Unit::TestCase
   def files(dir) = Dir.chdir(dir) { Dir["**/*"].select { File.file?(_1) }.sort }
 
   def generate(lib = @lib, dir = File.join(@tmp, "gen"), vm: true, workers: 0, glue: nil) =
-    [Suppify::Mrbgem.generate(lib, dir, vm:, workers:, glue:), dir]
+    [SpinelMrbgem::Mrbgem.generate(lib, dir, vm:, workers:, glue:), dir]
 
   def test_generates_the_c_tree_a_build_compiles
     sealed, dir = generate
     assert_empty sealed
-    assert_equal %w[include/suppify/calc.h src/binding.c src/calc_glue.c src/calc_spinel.c src/calc_spinel.h
+    assert_equal %w[include/spinel_mrbgem/calc.h src/binding.c src/calc_glue.c src/calc_spinel.c src/calc_spinel.h
                     src/mruby.h src/mruby/string.h src/re_compile.c src/sp_base64.c src/sp_gc.c src/sp_unicase_map.inc src/spinel/runtime.h
                     src/spinel_rt.h], files(dir)
   end
@@ -93,7 +93,7 @@ class TestMrbgem < Test::Unit::TestCase
     assert_empty files(dir).grep(/instances/)
     assert_include File.read(File.join(dir, "src/calc_glue.c")), "int calc_w1_Calc_add(intptr_t a0, intptr_t a1, intptr_t *ret) {"
     assert_include File.read(File.join(dir, "src/binding.c")), "void mrb_picoruby_calc_gem_init(mrb_state *mrb) { (void)mrb; }"
-    assert_raise(Suppify::Error) { generate(vm: false, workers: 0) }
+    assert_raise(SpinelMrbgem::Error) { generate(vm: false, workers: 0) }
   end
 
   def test_the_regexp_engine_reads_its_own_mruby_shim
@@ -128,7 +128,7 @@ class TestMrbgem < Test::Unit::TestCase
 
   def test_refuses_a_runtime_dir_without_spinel_rt_h
     File.delete(File.join(@rt, "spinel_rt.h"))
-    assert_raise(Suppify::Error) { generate }
+    assert_raise(SpinelMrbgem::Error) { generate }
   end
 
   def kernel_files
@@ -147,29 +147,29 @@ class TestMrbgem < Test::Unit::TestCase
 
   def test_writes_the_thin_gem_that_generates_at_build_time
     kernel, lib, spinel = kernel_files
-    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, license: "Apache-2.0", spinel:)
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, license: "Apache-2.0", spinel:)
     assert_equal File.join(@tmp, "picoruby-calc"), dir
-    assert_equal %w[kernel/calc.rb kernel/hw/hw.h kernel/hw/sub/regs.h kernel/lib/helper.rb mrbgem.rake mrblib/calc.rb suppify/suppify.rb],
-                 files(dir).grep_v(%r{\Asuppify/suppify/})
-    assert_equal Dir[File.expand_path("../lib/suppify/*.rb", __dir__)].map { File.basename(_1) }.sort,
-                 files(dir).grep(%r{\Asuppify/suppify/}).map { File.basename(_1) }
+    assert_equal %w[kernel/calc.rb kernel/hw/hw.h kernel/hw/sub/regs.h kernel/lib/helper.rb mrbgem.rake mrblib/calc.rb spinel_mrbgem/spinel_mrbgem.rb],
+                 files(dir).grep_v(%r{\Aspinel_mrbgem/spinel_mrbgem/})
+    assert_equal Dir[File.expand_path("../lib/spinel_mrbgem/*.rb", __dir__)].map { File.basename(_1) }.sort,
+                 files(dir).grep(%r{\Aspinel_mrbgem/spinel_mrbgem/}).map { File.basename(_1) }
     assert_equal "module Calc\nend\nmodule Other\nend\n", File.read(File.join(dir, "mrblib/calc.rb"))
     assert_equal "", File.read(File.join(dir, "src/.keep"))
     rake = File.read(File.join(dir, "mrbgem.rake"))
     assert_include rake, %(MRuby::Gem::Specification.new("picoruby-calc"))
     assert_include rake, %(spec.license = "Apache-2.0")
-    assert_include rake, %(Suppify::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc", vm: true, workers: 0, glue: nil))
+    assert_include rake, %(SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc", vm: true, workers: 0, glue: nil))
     assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
-    out, status = Open3.capture2e(RbConfig.ruby, "-I#{dir}/suppify", "-e", 'require "suppify"; print Suppify::Mrbgem.respond_to?(:setup)')
+    out, status = Open3.capture2e(RbConfig.ruby, "-I#{dir}/spinel_mrbgem", "-e", 'require "spinel_mrbgem"; print SpinelMrbgem::Mrbgem.respond_to?(:setup)')
     assert_equal [true, "true"], [status.success?, out]
   end
 
   def test_a_gem_without_the_vm_has_no_mrblib_and_needs_a_worker
     kernel, lib, spinel = kernel_files
-    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 1, spinel:)
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 1, spinel:)
     assert_empty files(dir).grep(/mrblib/)
     assert_include File.read(File.join(dir, "mrbgem.rake")), %(vm: false, workers: 1, glue: nil)
-    assert_raise(Suppify::Error) { Suppify::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 0, spinel:) }
+    assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 0, spinel:) }
   end
 
   def test_a_gem_carries_its_glue_file
@@ -177,7 +177,7 @@ class TestMrbgem < Test::Unit::TestCase
     glue = File.join(@tmp, "multicore/glue.rb")
     FileUtils.mkdir_p(File.dirname(glue))
     File.write(glue, "->(*) {}\n")
-    dir = Suppify::Mrbgem.write(lib, kernel, @tmp, workers: 1, glue:, spinel:)
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, workers: 1, glue:, spinel:)
     assert_equal "->(*) {}\n", File.read(File.join(dir, "glue/glue.rb"))
     rake = File.read(File.join(dir, "mrbgem.rake"))
     assert_include rake, %[workers: 1, glue: File.join(__dir__, "glue/glue.rb"))]
@@ -188,7 +188,7 @@ class TestMrbgem < Test::Unit::TestCase
     kernel, lib, = kernel_files
     stray = File.join(@tmp, "other/stray.rb")
     spinel = FakeSpinel.new(lib, [kernel, stray])
-    error = assert_raise(Suppify::Error) { Suppify::Mrbgem.write(lib, kernel, @tmp, spinel:) }
+    error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, spinel:) }
     assert_include error.message, stray
   end
 
@@ -202,7 +202,7 @@ class TestMrbgem < Test::Unit::TestCase
 
   def setup_gem(spec, lib = @lib, **options)
     spinel = FakeSpinel.new(lib)
-    Suppify::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", vm: true, workers: 0, glue: nil, spinel:, **options)
+    SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", vm: true, workers: 0, glue: nil, spinel:, **options)
     spinel
   end
 
@@ -282,11 +282,11 @@ class TestMrbgem < Test::Unit::TestCase
     assert_not_include spec.objs, stub
   end
 
-  def test_setup_stops_a_build_with_two_suppify_gems
+  def test_setup_stops_a_build_with_two_spinel_mrbgem_gems
     host = build
     setup_gem(spec(host))
-    error = assert_raise(Suppify::Error) { setup_gem(spec(host, name: "picoruby-native")) }
-    assert_equal "picoruby-calc and picoruby-native are both suppify gems in build host; compile every kernel into one gem", error.message
+    error = assert_raise(SpinelMrbgem::Error) { setup_gem(spec(host, name: "picoruby-native")) }
+    assert_equal "picoruby-calc and picoruby-native are both spinel-mrbgem gems in build host; compile every kernel into one gem", error.message
     assert_nothing_raised { setup_gem(spec(build(name: "board"), name: "picoruby-native")) }
   end
 end
