@@ -10,7 +10,7 @@ suppify uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbo
 
 - **VM bindings**: each entry becomes a module method on the mruby and mruby/c VMs.
 - **Typed C entries**: `int calc_Calc_add(intptr_t a0, intptr_t a1, intptr_t *ret)`, using plain C types only.
-- **MessagePack entries**: `int32_t calc_Calc_add_call(in, in_len, out, out_cap)`, plus a kernel table.
+- **Glue**: another gem's C over the typed entries, such as picoruby-multicore's kernel table.
 - **Build settings**: the runtime defines, cflags and libraries spinel reports, plus the kernel's
   `ffi_lib` / `ffi_cflags`, go into the gem's build.
 
@@ -21,7 +21,8 @@ suppify uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit-symbo
 | Speed up a gem on the mruby VM | picoruby-aot (`spec.aot = true`, or `g.aot = true` in your build_config) |
 | Run a kernel fully native, as spinel compiles it | suppify |
 | Speed up code on the mruby/c VM | suppify |
-| Call a kernel from C, or from a core with no VM (multicore) | suppify (typed or MessagePack entries) |
+| Call a kernel from C | suppify (typed entries) |
+| Call a kernel from a core with no VM | suppify with picoruby-multicore's glue |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
 
 Start with picoruby-aot. Its methods stay ordinary VM methods that take and return VM
@@ -45,8 +46,9 @@ ruby suppify.rb kernel.rb Calc.add Calc.greet -o calc -d build
 - **`-o NAME`**: the gem name (`picoruby-NAME`) and the C prefix. The default is the kernel's basename.
 - **`-d DIR`**: the output directory. The default is `.`.
 - **`--license ID`**: `spec.license`. The default is `MIT`.
-- **`--workers K`**, **`--table NAME`**, **`--no-vm`**: the callers outside the VM (see
+- **`--workers K`**, **`--no-vm`**: the callers outside the VM (see
   [Callers and instances](#callers-and-instances)).
+- **`--glue FILE`**: C that another gem adds over the typed entries (see [Glue](#glue)).
 
 ### The kernel
 
@@ -115,6 +117,7 @@ picoruby-calc/
   mrbgem.rake
   kernel/                 the kernel's files
   suppify/                a copy of suppify
+  glue/                   a copy of the --glue file
   mrblib/calc.rb          the kernel's modules
   src/.keep               an empty file
 ```
@@ -125,10 +128,11 @@ The gem's build runs spinel with the build's C compiler and generates the C into
 ```
 include/suppify/calc.h  the C contract
 src/binding.c           mruby and mruby/c methods
-src/calc_glue.c         typed and MessagePack entries
+src/calc_glue.c         typed entries
 src/calc_spinel.c/.h    spinel's output
 src/*.c, *.h            spinel's runtime and the kernel's packages
 src/instances/          the glue and exported names of each sealed instance
+src/glue/               the C the --glue file writes
 ```
 
 A generated file is rewritten only when its bytes differ, so an unchanged kernel recompiles nothing.
@@ -157,23 +161,11 @@ runtime) per caller, chosen when the gem is generated:
 |---|---|
 | none | one, for the VM |
 | `--workers K` | one for the VM, plus one per worker `k` = 1..K |
-| `--table NAME` | names worker 1's kernel table, and implies `--workers 1` when no count is given |
 | `--no-vm` | no VM methods and no VM instance; implies `--workers 1` when no count is given |
 
 Each instance runs on its own: callers of different instances run the kernel at the same time.
-Worker `k`'s entries are `<name>_w<k>_*` and its table is `<name>_w<k>_kernels` (or `NAME`).
-Each instance belongs to one caller; that caller runs its `init`.
-
-For a VM and one picoruby-multicore worker on the other core:
-
-```sh
-ruby suppify.rb kernel.rb Calc.add -o calc --table multicore_kernels
-```
-
-```ruby
-Calc.add(2, 3)                 # the VM instance
-Multicore.run(:add, 2, 3)      # the worker instance, on the other core
-```
+Worker `k`'s entries are `<name>_w<k>_*`. Each instance belongs to one caller; that caller runs
+its `init`.
 
 The first instance builds from `gen/src/` as the gem's own code. Each further one compiles the same
 sources into its own objects with `-fno-common`, links them into one relocatable object, and keeps
@@ -184,6 +176,33 @@ the runtime to the code and static RAM.
 `examples/accumulator` is a kernel with state, a C program (`main.c`) that runs its VM instance and
 its worker instance side by side, and a PicoRuby program (`prog.rb`). `test_example_integration.rb`
 builds them for both VMs and for a newlib board on `qemu-arm`, and checks their output.
+
+### Glue
+
+`--glue FILE` puts a copy of a Ruby file into the gem. At each build, after generating the C, the
+gem evaluates the file and calls the value of its last expression with
+`call(spec, lib, instances, dir)`:
+
+- `spec`: the gem's `MRuby::Gem::Specification`, for settings such as `spec.add_dependency`.
+- `lib`: the `Suppify::Library`. Each of `lib.entries` has `mod`, `name` and `func`; the typed entry
+  of instance `inst` is `<inst.api>_<func>`. `Suppify::Glue.types(entry)` gives its argument and
+  return `Suppify::Type`s, and `Suppify::Glue.signature(entry)` its RBS method type, such as
+  `(Integer, Integer) -> Integer`.
+- `instances`: the `Suppify::Instance`s, each with `api` (the C prefix) and `worker` (`k`, or `nil`
+  for the VM's).
+- `dir`: the directory to write C files into. The gem compiles each one as its own object, outside
+  the sealed instances.
+
+picoruby-multicore's glue gives worker 1 the kernel table its other core looks kernels up in:
+
+```sh
+ruby suppify.rb kernel.rb Calc.add -o calc --workers 1 --glue /path/to/picoruby-multicore/suppify/glue.rb
+```
+
+```ruby
+Calc.add(2, 3)                 # the VM instance
+Multicore.run(:add, 2, 3)      # the worker instance, on the other core
+```
 
 ### Errors
 
@@ -205,33 +224,12 @@ const char *calc_error_message(void);       /* the message the last call raised,
 
 int calc_Calc_add(intptr_t a0, intptr_t a1, intptr_t *ret);
 int calc_Calc_greet(const char *s0, size_t n0, const char **ret, size_t *ret_len);
-int32_t calc_Calc_add_call(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap);
-const char *calc_Calc_add_signature(void);  /* "(Integer, Integer) -> Integer" */
-
-extern const suppify_kernel_t calc_kernels[];
 ```
 
 - **Names**: the C name is `<name>_<Module>_<method>` for the VM instance and
-  `<name>_w<k>_<Module>_<method>` for worker `k`. A trailing `?` becomes `_p`. The header leaves
-  a table named by `--table` undeclared, for the header of the code that looks it up.
+  `<name>_w<k>_<Module>_<method>` for worker `k`. A trailing `?` becomes `_p`.
 - **Typed entries**: return `0` on success and `1` when the kernel raised. They write the result
   through `ret`. A returned string stays valid until the next call into the library.
-- **MessagePack entries**: `in` is a MessagePack array of the arguments. The return value is written
-  to `out` as one MessagePack value, and the entry returns its length. Integers wider than
-  `intptr_t` return `SUPPIFY_RANGE`. A `Float` argument also accepts an integer, and a `bool`
-  argument treats `nil` as false. A negative return is a status, and a negative `in_len` or
-  `out_cap` is `SUPPIFY_MALFORMED`:
-
-  | Status | Value |
-  |---|---|
-  | `SUPPIFY_MALFORMED` | -1 |
-  | `SUPPIFY_NOSPACE` | -2 |
-  | `SUPPIFY_RAISED` | -3 |
-  | `SUPPIFY_RANGE` | -4 |
-
-- **Kernel table**: `calc_kernels` lists every entry as a `suppify_kernel_t` and ends with a
-  `NULL` name. Its fields are `name` (the method name), `call`, `signature`, `init` and
-  `error_message`.
 
 ## Boards with newlib
 

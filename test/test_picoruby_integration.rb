@@ -69,7 +69,7 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
       assert_equal "bad 0 0\n", out
     end
     run_gem(:mruby, *VMS[:mruby], "calc", %(print Calc.greet("vm"), "\\n"), expected: "hi, vm\n", check: instances) do |dir|
-      Fixtures.calc_gem(dir, "--table", "multicore_kernels")
+      Fixtures.calc_gem(dir, "--workers", "1")
     end
   end
 
