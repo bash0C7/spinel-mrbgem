@@ -12,7 +12,7 @@ int main(void) {
   r = calc_Calc_even_p(4, &b); printf("even? %d %d\n", r, b);
   raised("check", calc_Calc_check(-1, &i));
   r = calc_Calc_check(7, &i); printf("check %d %ld [%s] [%s]\n", r, (long)i, calc_error_class(), calc_error_message());
-  r = calc_Calc_nully(&s, &n); printf("nully %d %zu %d\n", r, n, s[1]);
+  r = calc_Calc_nully(&s, &n); printf("nully %d %d %d\n", r, (int)n, s[1]);
   r = calc_Calc_blen("a\0bc", 4, &i); printf("blen %d %ld\n", r, (long)i);
   r = calc_Calc_ignore(1); printf("ignore %d\n", r);
   printf("big %d\n", calc_Calc_add(INTPTR_MAX, 1, &i));

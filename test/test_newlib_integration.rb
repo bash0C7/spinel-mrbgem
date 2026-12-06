@@ -22,7 +22,7 @@ class TestNewlibIntegration < Test::Unit::TestCase
       assert status.success?, out
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
       out, = Open3.capture2e("qemu-arm", "#{dir}/host.elf")
-      assert_equal format(TestCallIntegration::EXPECTED, "-4"), out
+      assert_equal TestCallIntegration::EXPECTED, out
     end
   end
 end
