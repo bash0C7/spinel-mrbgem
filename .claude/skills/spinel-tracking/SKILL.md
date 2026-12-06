@@ -5,16 +5,8 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
 
 # spinel-tracking: keep spinel-mrbgem verified against one spinel commit
 
-`spinel.pin` names the one commit of matz/spinel spinel-mrbgem is verified against. spinel is an
-external tool; `rakelib/spinel.rake` clones it into a temporary directory to verify a ref.
-
-## Rake tasks
-
-```sh
-rake spinel:latest              # matz/spinel's master SHA
-rake spinel:check_pin[<ref>]    # clone matz/spinel, build <ref>, run the suite with SPINEL set to it (default: spinel.pin)
-rake spinel:bump_pin[<ref>]     # check_pin[<ref>], then write spinel.pin when it passes
-```
+`spinel.pin` names the one commit of matz/spinel spinel-mrbgem is verified against. The rake tasks
+(`spinel:latest`, `spinel:check_pin`, `spinel:bump_pin`) are described in README's Development section.
 
 ## Procedure
 
@@ -30,25 +22,22 @@ rake spinel:bump_pin[<ref>]     # check_pin[<ref>], then write spinel.pin when i
    - **A runtime file moved or was added**: compare the clone's `lib/` with
      `Mrbgem::RUNTIME` (`lib/spinel_mrbgem/mrbgem.rb`).
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
-     `SP_GC_ROOT`, `SP_STR_HDL`, `sp_str_from_bytes`, `sp_str_byte_len`, `<name>_spinel_try`)
-     with the clone's `lib/spinel_rt.h`.
+     `SP_GC_ROOT`, `SP_STR_HDL`, `SP_STR_B`, `sp_str_from_bytes`, `sp_str_byte_len`,
+     `sp_oint_arg_of`, `sp_ofloat_arg`, `<name>_spinel_try`) with the clone's `lib/spinel_rt.h`.
+   - **The class proxies fail to compile, or a call through them answers differently**: find the spinel
+     functions and macros `lib/spinel_mrbgem/proxy.rb` calls with
+     `grep -oE '\b(sp|SP)_[A-Za-z_0-9]+' lib/spinel_mrbgem/proxy.rb | sort -u`. Compare them with where
+     the clone defines them: its `lib/` and the header spinel writes for `--ext-class`. The tally program
+     in `test_picoruby_integration.rb` (needs `PICORUBY_ROOT`) shows a call that answers differently.
    - **The newlib test fails**: compare the clone's `lib/newlib` and `--print-build` with what
      `Mrbgem` copies and archives; a defect in `lib/newlib` itself is fixed in matz/spinel.
    - Re-run `check_pin` after each fix until green, then do step 3.
 
 ## Integration tests
 
-`check_pin` runs every test whose tools are present. Before bumping, also run the tests the
-host may skip:
-
-- `PICORUBY_ROOT=<picoruby checkout>` runs `test_picoruby_integration.rb` and
-  `test_example_integration.rb` on both VMs.
-- `arm-none-eabi-gcc` with newlib on `PATH` builds and links the board gem in
-  `test_newlib_integration.rb` and `test_example_integration.rb`. With `qemu-arm` also on `PATH`, they
-  run the program. `qemu-arm` runs on a Linux host only.
-
-`.github/workflows/test.yml` runs the whole suite on ubuntu with all of these tools on every push, and
-fails when a test is omitted. After pushing the commit that changes `spinel.pin`, read that run's result.
+`check_pin` runs every test whose tools are present, and omits the others. README's Development table
+lists the tools each test needs. `.github/workflows/test.yml` runs the omitted tests on every push; after
+the user pushes the commit that changes `spinel.pin`, read that run's result.
 
 ## Downstream
 

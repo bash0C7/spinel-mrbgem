@@ -33,8 +33,8 @@ time you have measured and found too slow.
 
 - Ruby 3.2 or later.
 - spinel from [matz/spinel](https://github.com/matz/spinel) at the commit in `spinel.pin`, built
-  (`make deps && make`). spinel-mrbgem finds it through `SPINEL` or `PATH`, and the gem needs it again
-  when it is built: the gem compiles the kernel for the C compiler of each build.
+  (`make deps && make`). spinel-mrbgem finds it through `SPINEL` or `PATH`, and so does the PicoRuby
+  build of the gem.
 
 ## Usage
 
@@ -118,6 +118,10 @@ ruby spinel-mrbgem.rb --gem base64 -d build
 (`require "a/b"` for a gem named `a-b` without an `a-b.rb`), and spinel compiles the gem with its
 runtime dependencies. A default gem of Ruby is refused.
 
+When spinel refuses the gem's code, the result depends on the refusal. With no entries listed, a module
+method that spinel refuses for changing its argument is left out with a warning, and the generation goes
+on. Any other refusal stops spinel-mrbgem with the spinel command and its output.
+
 The VM gets the gem's classes and modules, and a program uses them as it does in CRuby:
 
 ```ruby
@@ -134,8 +138,9 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
 - **Values**: `nil`, `true`, `false`, Integer, Float, Symbol and String cross as themselves, Array and
   Hash element by element, and an object of a class of the gem as that object. A String argument the
   method changes in place is changed in the caller too.
-- **Exceptions**: a raise in the gem raises the gem's exception class, whose VM class derives from the
-  same builtin class; an exception the block raises reaches the caller as itself.
+- **Exceptions**: a raise in the gem raises the gem's exception class. The superclass of its VM class is
+  the gem's superclass when the gem defines it, else the VM's builtin class of the superclass's name, else
+  `StandardError`. An exception the block raises reaches the caller as itself.
 - **Blocks**: on mruby, a method yields to the caller's block. On mruby/c, a call with a block raises
   `NotImplementedError`.
 - **Typed entries**: the module methods whose arguments and return are Integer, Float, bool or String
@@ -184,8 +189,7 @@ conf.gem gemdir: "/path/to/build/picoruby-calc"
 On mruby, `Calc.add(2, 3)` works as soon as the VM starts. On mruby/c, call
 `require "calc"` first; this needs `picoruby-require`.
 
-A build links one spinel-mrbgem gem: spinel's runtime serves one compiled program, and each kernel
-is its own program. Put all of a build's kernels into one kernel file (a top file can
+A build links one spinel-mrbgem gem. Put all of a build's kernels into one kernel file (a top file can
 `require_relative` the others). A second spinel-mrbgem gem stops the build with both gem names.
 
 `examples/accumulator` is a kernel with state, a PicoRuby program (`prog.rb`) and a C program
@@ -283,11 +287,13 @@ The integration tests run when their tools are present:
 
 | Test | Needs |
 |---|---|
-| `test_spinel_integration.rb` | spinel (`SPINEL` or `PATH`) |
+| `test_spinel_integration.rb` | spinel (`SPINEL` or `PATH`); the board compiler test also `arm-none-eabi-gcc` |
 | `test_call_integration.rb` | spinel, `cc` |
 | `test_newlib_integration.rb` | spinel, `arm-none-eabi-gcc`; the board run also `qemu-arm` |
 | `test_picoruby_integration.rb` | spinel, `cc`, a PicoRuby checkout in `PICORUBY_ROOT` |
 | `test_example_integration.rb` | spinel, `cc`, `PICORUBY_ROOT`; the board build also `arm-none-eabi-gcc` with newlib, and the board run `qemu-arm` |
+
+`qemu-arm` runs on a Linux host only.
 
 `rakelib/spinel.rake` tracks `spinel.pin`:
 
