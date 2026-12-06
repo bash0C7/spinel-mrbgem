@@ -19,10 +19,6 @@ module SpinelMrbgem
     "sp_ofloat" => [Type.new(:float, "double", "Float", "sp_ofloat"), "sp_ofloat_arg"],
   }.freeze
 
-  # One copy of the kernel and spinel's runtime, used by one caller: the prefix of its C entries, and
-  # the number k of a worker's copy (nil for the VM's).
-  Instance = Data.define(:api, :worker)
-
   # The C a Library's entries are reached through: the public header every caller includes, and the
   # translation unit that turns its plain C types into spinel's.
   module Glue
@@ -54,17 +50,11 @@ module SpinelMrbgem
       "(#{args.map(&:ruby).join(', ')}) -> #{ret.ruby}"
     end
 
-    # The public header: the entries of every instance.
-    #: (Library, Array[Instance]) -> String
-    def header(lib, instances)
-      guard = "SPINEL_MRBGEM_#{lib.name.upcase}_H"
-      decls = instances.map do |inst|
-        n = inst.api
-        "void #{n}_init(void);\n" \
-          "const char *#{n}_error_class(void);\n" \
-          "const char *#{n}_error_message(void);\n" +
-          lib.entries.map { |e| "int #{n}_#{e.func}(#{params(e)});\n" }.join
-      end
+    # The public header: `<name>_init`, the last error's class and message, and the typed entries.
+    #: (Library) -> String
+    def header(lib)
+      n = lib.name
+      guard = "SPINEL_MRBGEM_#{n.upcase}_H"
       <<~C
         #ifndef #{guard}
         #define #{guard}
@@ -72,15 +62,18 @@ module SpinelMrbgem
         #include <stddef.h>
         #include <stdint.h>
 
-        #{decls.join("\n")}
+        void #{n}_init(void);
+        const char *#{n}_error_class(void);
+        const char *#{n}_error_message(void);
+        #{lib.entries.map { |e| "int #{n}_#{e.func}(#{params(e)});\n" }.join}
         #endif
       C
     end
 
-    # The glue translation unit of one instance.
-    #: (Library, Instance) -> String
-    def source(lib, inst)
-      [prelude(lib, inst.api), *lib.entries.map { entry(inst.api, _1) }].join("\n")
+    # The glue translation unit: the typed entries over the kernel.
+    #: (Library) -> String
+    def source(lib)
+      [prelude(lib, lib.name), *lib.entries.map { entry(lib.name, _1) }].join("\n")
     end
 
     #: (Library, String) -> String
@@ -148,13 +141,6 @@ module SpinelMrbgem
         #{give}  return 0;
         }
       C
-    end
-
-    # The C symbols one instance exports; everything else in a sealed instance is local.
-    #: (Library, Instance) -> Array[String]
-    def exports(lib, inst)
-      n = inst.api
-      %W[#{n}_init #{n}_error_class #{n}_error_message] + lib.entries.map { |e| "#{n}_#{e.func}" }
     end
   end
 end

@@ -56,65 +56,38 @@ class TestMrbgem < Test::Unit::TestCase
 
   def files(dir) = Dir.chdir(dir) { Dir["**/*"].select { File.file?(_1) }.sort }
 
-  def generate(lib = @lib, dir = File.join(@tmp, "gen"), vm: true, workers: 0, glue: nil) =
-    [SpinelMrbgem::Mrbgem.generate(lib, dir, vm:, workers:, glue:), dir]
+  def generate(lib = @lib, dir = File.join(@tmp, "gen"))
+    SpinelMrbgem::Mrbgem.generate(lib, dir)
+    dir
+  end
 
   def test_generates_the_c_tree_a_build_compiles
-    sealed, dir = generate
-    assert_empty sealed
+    dir = generate
     assert_equal %w[include/spinel_mrbgem/calc.h src/binding.c src/calc_glue.c src/calc_spinel.c src/calc_spinel.h
                     src/mruby.h src/mruby/string.h src/re_compile.c src/sp_base64.c src/sp_gc.c src/sp_unicase_map.inc src/spinel/runtime.h
                     src/spinel_rt.h], files(dir)
   end
 
-  def test_each_worker_beyond_the_first_instance_is_sealed_from_the_same_sources
-    sealed, dir = generate(workers: 2)
-    assert_equal [["calc_w1", 1], ["calc_w2", 2]], sealed.map { [_1.api, _1.worker] }
-    assert_equal %w[src/instances/calc_w1.exports src/instances/calc_w1_glue.c src/instances/calc_w2.exports src/instances/calc_w2_glue.c],
-                 files(dir).grep(/instances/)
-  end
-
-  def test_a_glue_writes_its_c_beside_the_generated_tree
-    seen = nil
-    glue = lambda do |lib, instances, out|
-      seen = [lib.name, instances.map { [_1.api, _1.worker] }]
-      File.write(File.join(out, "table.c"), "/* table */\n")
-    end
-    _, dir = generate(workers: 1, glue:)
-    assert_equal ["calc", [["calc", nil], ["calc_w1", 1]]], seen
-    assert_equal "/* table */\n", File.read(File.join(dir, "src/glue/table.c"))
-    generate(@lib, dir, workers: 1, glue: ->(*) {})
-    assert_false File.exist?(File.join(dir, "src/glue/table.c"))
-  end
-
-  def test_a_gem_without_the_vm_builds_its_first_worker_from_src
-    sealed, dir = generate(vm: false, workers: 1)
-    assert_empty sealed
-    assert_empty files(dir).grep(/instances/)
-    assert_include File.read(File.join(dir, "src/calc_glue.c")), "int calc_w1_Calc_add(intptr_t a0, intptr_t a1, intptr_t *ret) {"
-    assert_include File.read(File.join(dir, "src/binding.c")), "void mrb_picoruby_calc_gem_init(mrb_state *mrb) { (void)mrb; }"
-    assert_raise(SpinelMrbgem::Error) { generate(vm: false, workers: 0) }
-  end
-
   def test_the_regexp_engine_reads_its_own_mruby_shim
-    _, dir = generate
+    dir = generate
     assert_equal %(#include "mruby.h"\n#include "mruby/string.h"\n#include <string.h>\n), File.read(File.join(dir, "src/re_compile.c"))
     assert_equal %(#include "../mruby.h"\n), File.read(File.join(dir, "src/mruby/string.h"))
   end
 
   def test_spin_packages_read_spinel_runtime_h_beside_the_flat_runtime
-    _, dir = generate
+    dir = generate
     assert_equal %(#include "spinel/runtime.h"\n), File.read(File.join(dir, "src/sp_base64.c"))
     assert_equal %(#include "../sp_gc.h"\n#include <stdint.h>\n), File.read(File.join(dir, "src/spinel/runtime.h"))
   end
 
   def test_a_newlib_library_gets_spinel_s_newlib_layer
-    _, dir = generate(@lib.with(newlib: true))
+    dir = generate(@lib.with(newlib: true))
     assert_equal %w[src/newlib/sp_newlib.c src/newlib/sp_newlib_config.h src/newlib/sys/mman.h], files(dir).grep(/newlib/)
   end
 
   def test_a_second_generation_rewrites_only_what_changed
-    _, dir = generate(workers: 1)
+    dir = generate
+    File.write(File.join(dir, "src/stale.c"), "")
     kernel = File.join(dir, "src/calc_spinel.c")
     old = Time.at(1_000_000_000)
     files(dir).each { File.utime(old, old, File.join(dir, _1)) }
@@ -123,7 +96,7 @@ class TestMrbgem < Test::Unit::TestCase
     assert_not_equal old, File.mtime(kernel)
     assert_equal old, File.mtime(File.join(dir, "src/calc_glue.c"))
     assert_equal old, File.mtime(File.join(dir, "src/sp_gc.c"))
-    assert_false File.exist?(File.join(dir, "src/instances/calc_w1.exports"))
+    assert_false File.exist?(File.join(dir, "src/stale.c"))
   end
 
   def test_refuses_a_runtime_dir_without_spinel_rt_h
@@ -158,30 +131,10 @@ class TestMrbgem < Test::Unit::TestCase
     rake = File.read(File.join(dir, "mrbgem.rake"))
     assert_include rake, %(MRuby::Gem::Specification.new("picoruby-calc"))
     assert_include rake, %(spec.license = "Apache-2.0")
-    assert_include rake, %(SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc", vm: true, workers: 0, glue: nil))
+    assert_include rake, %(SpinelMrbgem::Mrbgem.setup(spec, kernel: File.join(__dir__, "kernel/calc.rb"), entries: ["Calc.add", "Calc.half", "Other.x"], name: "calc"))
     assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
     out, status = Open3.capture2e(RbConfig.ruby, "-I#{dir}/spinel_mrbgem", "-e", 'require "spinel_mrbgem"; print SpinelMrbgem::Mrbgem.respond_to?(:setup)')
     assert_equal [true, "true"], [status.success?, out]
-  end
-
-  def test_a_gem_without_the_vm_has_no_mrblib_and_needs_a_worker
-    kernel, lib, spinel = kernel_files
-    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 1, spinel:)
-    assert_empty files(dir).grep(/mrblib/)
-    assert_include File.read(File.join(dir, "mrbgem.rake")), %(vm: false, workers: 1, glue: nil)
-    assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, vm: false, workers: 0, spinel:) }
-  end
-
-  def test_a_gem_carries_its_glue_file
-    kernel, lib, spinel = kernel_files
-    glue = File.join(@tmp, "multicore/glue.rb")
-    FileUtils.mkdir_p(File.dirname(glue))
-    File.write(glue, "->(*) {}\n")
-    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, workers: 1, glue:, spinel:)
-    assert_equal "->(*) {}\n", File.read(File.join(dir, "glue/glue.rb"))
-    rake = File.read(File.join(dir, "mrbgem.rake"))
-    assert_include rake, %[workers: 1, glue: File.join(__dir__, "glue/glue.rb"))]
-    assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
   end
 
   def test_refuses_a_loaded_file_outside_the_kernel_and_spinel
@@ -200,9 +153,9 @@ class TestMrbgem < Test::Unit::TestCase
     Spec.new(name, build, Compiler.new(build.cc.command, [], [], [], []), [], [], File.join(build.build_dir, "mrbgems", name))
   end
 
-  def setup_gem(spec, lib = @lib, **options)
+  def setup_gem(spec, lib = @lib)
     spinel = FakeSpinel.new(lib)
-    SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", vm: true, workers: 0, glue: nil, spinel:, **options)
+    SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", spinel:)
     spinel
   end
 
@@ -226,52 +179,13 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal [[obj, "#{gen}/src/calc_glue.c"]], spec.cc.runs
   end
 
-  def test_setup_seals_each_worker_instance_from_the_generated_sources
-    spec = spec(build)
-    setup_gem(spec, workers: 2)
-    gen = File.join(spec.build_dir, "gen")
-    sealed = %w[calc_w1 calc_w2].map { File.join(spec.build_dir, "instances", "#{_1}.o") }
-    assert_equal sealed, spec.objs.grep(/instances/)
-    shared = Dir[File.join(gen, "src/*.c")].map { File.basename(_1, ".c") } - %w[binding calc_glue]
-    objs = Rake::Task[sealed.first].prerequisites
-    assert_equal [*shared, "calc_w1_glue"].map { File.join(spec.build_dir, "instances/calc_w1", "#{_1}.o") }.sort, objs.sort
-    glue = File.join(spec.build_dir, "instances/calc_w1/calc_w1_glue.o")
-    assert_equal ["#{gen}/src/instances/calc_w1_glue.c", File.join(spec.build_dir, "gen/src/calc_glue.o")], Rake::Task[glue].prerequisites
-    Rake::Task[glue].actions.each { _1.call(Rake::Task[glue]) }
-    assert_equal [[glue, "#{gen}/src/instances/calc_w1_glue.c", [], ["#{gen}/src"], ["-fno-common"]]], spec.cc.runs
-  end
-
-  def test_setup_compiles_the_glue_s_c_as_the_gem_s_own_objects
-    glue = File.join(@tmp, "glue.rb")
-    File.write(glue, <<~RUBY)
-      lambda do |spec, lib, instances, dir|
-        spec.cc.defines << "GLUED"
-        File.write(File.join(dir, "table.c"), "/* \#{lib.name} \#{instances.map(&:api).join(' ')} */\\n")
-      end
-    RUBY
-    spec = spec(build)
-    setup_gem(spec, workers: 2, glue:)
-    gen = File.join(spec.build_dir, "gen")
-    assert_equal "/* calc calc calc_w1 calc_w2 */\n", File.read(File.join(gen, "src/glue/table.c"))
-    assert_include spec.cc.defines, "GLUED"
-    obj = File.join(gen, "src/glue/table.o")
-    assert_include spec.objs, obj
-    assert_equal ["#{gen}/src/glue/table.c"], Rake::Task[obj].prerequisites
-    assert_not_include Rake::Task[File.join(spec.build_dir, "instances", "calc_w1.o")].prerequisites.map { File.basename(_1) }, "table.o"
-  end
-
-  def test_setup_without_workers_seals_nothing
-    spec = spec(build)
-    setup_gem(spec)
-    assert_empty spec.objs.grep(/instances/)
-  end
-
   def test_setup_gives_a_newlib_build_the_layer_and_its_stub_archive
     spec = spec(build)
+    spec.cc.include_paths << "/own/include"
     setup_gem(spec, @lib.with(newlib: true, defines: ["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT"]))
     gen = File.join(spec.build_dir, "gen")
     assert_equal ["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT", "BOARD=1"], spec.cc.defines
-    assert_equal ["#{gen}/src/newlib", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"], spec.cc.include_paths
+    assert_equal ["#{gen}/src/newlib", "/own/include", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"], spec.cc.include_paths
     assert_equal ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"], spec.cc.flags
     stub = File.join(spec.build_dir, "newlib/sp_newlib.o")
     stubs = File.join(spec.build.build_dir, "lib/libspinel_newlib.a")
@@ -280,6 +194,26 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal [stubs], spec.build.products
     assert_not_include spec.build.linker.libraries, "crypt"
     assert_not_include spec.objs, stub
+    Rake::Task[stub].actions.each { _1.call(Rake::Task[stub]) }
+    assert_equal [[stub, "#{gen}/src/newlib/sp_newlib.c", [], [], []]], spec.cc.runs
+  end
+
+  def test_a_gem_that_compiles_the_c_itself_takes_the_flags_and_links_the_stubs_once
+    lib = @lib.with(newlib: true)
+    gen = File.join(@tmp, "gen")
+    flags = SpinelMrbgem::Mrbgem.compile_flags(lib, gen)
+    assert_equal [%w[SP_INT_OVERFLOW_MODE_RAISE BOARD=1], ["#{gen}/src/newlib", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"],
+                  ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"]], flags
+    host = build
+    other = spec(host, name: "picoruby-other")
+    SpinelMrbgem::Mrbgem.link(other, lib, gen, flags)
+    assert_empty [other.cc.defines, other.cc.include_paths, other.cc.flags].flatten
+    stub = File.join(other.build_dir, "newlib/sp_newlib.o")
+    Rake::Task[stub].actions.each { _1.call(Rake::Task[stub]) }
+    assert_equal [[stub, "#{gen}/src/newlib/sp_newlib.c", *flags]], other.cc.runs
+    SpinelMrbgem::Mrbgem.link(spec(host), lib, gen)
+    assert_equal [File.join(host.build_dir, "lib/libspinel_newlib.a")], host.products
+    assert_equal ["-L/opt/sdk/lib"], host.linker.flags
   end
 
   def test_setup_stops_a_build_with_two_spinel_mrbgem_gems

@@ -14,7 +14,8 @@ methods, so the call sites stay the same.
 Follow the guide in spinel-mrbgem's `README.md`:
 
 - On the mruby VM, try picoruby-aot first (`g.aot = true` in the build_config) and measure it.
-- Use spinel-mrbgem when picoruby-aot measured too slow, on the mruby/c VM, or when C or a core with no VM calls the kernel.
+- Use spinel-mrbgem when picoruby-aot measured too slow, on the mruby/c VM, or when C calls the kernel.
+- For a kernel that runs on another core, use picoruby-multicore's `spec.kernel` instead.
 
 spinel-mrbgem pays off for a method that is:
 

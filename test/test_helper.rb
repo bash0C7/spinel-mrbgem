@@ -32,7 +32,7 @@ module Fixtures
 
   def calc_tree(dir, cc: nil)
     lib = SpinelMrbgem::Spinel.new(bin: spinel).compile(CALC, CALC_ENTRIES, name: "calc", cc:)
-    SpinelMrbgem::Mrbgem.generate(lib, File.join(dir, "gen"), vm: true, workers: 0)
+    SpinelMrbgem::Mrbgem.generate(lib, File.join(dir, "gen"))
     [File.join(dir, "gen"), lib]
   end
 

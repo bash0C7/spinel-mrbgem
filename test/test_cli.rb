@@ -4,22 +4,8 @@ class TestCLI < Test::Unit::TestCase
   def parse(*argv) = SpinelMrbgem::CLI.parse(argv)
 
   def test_defaults
-    assert_equal({ kernel: "k/calc.rb", entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: "MIT",
-                   vm: true, workers: 0, glue: nil },
+    assert_equal({ kernel: "k/calc.rb", entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: "MIT" },
                  parse("k/calc.rb", "Calc.add", "Calc.even?"))
-  end
-
-  def test_callers_decide_the_instances
-    assert_equal [false, 1], parse("calc.rb", "Calc.add", "--no-vm").values_at(:vm, :workers)
-    assert_equal [true, 2], parse("calc.rb", "Calc.add", "--workers", "2").values_at(:vm, :workers)
-    assert_raise(SpinelMrbgem::Error) { parse("calc.rb", "Calc.add", "--no-vm", "--workers", "0") }
-    assert_raise(SpinelMrbgem::Error) { parse("calc.rb", "Calc.add", "--workers", "two") }
-  end
-
-  def test_a_glue_file_rides_along
-    assert_equal [1, "multicore/glue.rb"], parse("calc.rb", "Calc.add", "--workers", "1", "--glue", "multicore/glue.rb").values_at(:workers, :glue)
-    error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::CLI.run(%w[calc.rb Calc.add --glue no/such/glue.rb], spinel: nil) }
-    assert_equal "--glue no/such/glue.rb is not a file", error.message
   end
 
   def test_flags
