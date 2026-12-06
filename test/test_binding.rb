@@ -36,4 +36,13 @@ class TestBinding < Test::Unit::TestCase
     assert_include c, %(mrbc_define_method(vm, m0, "add", sx_Calc_add);)
     assert_include c, "void mrbc_calc_init(mrbc_vm *vm) {"
   end
+
+  def test_a_module_the_proxy_defines_takes_its_typed_entries_after_the_proxy_set_up
+    c = SpinelMrbgem::Binding.render(lib.with(classes: [SpinelMrbgem::Klass.new(path: "Run", kind: "module", superclass: nil)]))
+    assert_include c, "  calc_init();\n  sx_proxy_init(mrb);\n  struct RClass *m0 = mrb_define_module(mrb, \"Calc\");\n  mrb_define_class_method"
+    assert_include c, %(  struct RClass *m1 = sx_proxy_class(0);\n  mrb_define_class_method(mrb, m1, "go", sx_Run_go, MRB_ARGS_REQ(0));)
+    assert_include c, "  calc_init();\n  sx_proxy_init(vm);\n"
+    assert_include c, %(  mrbc_class *m1 = sx_proxy_class(0);\n)
+    assert_not_include render, "sx_proxy"
+  end
 end

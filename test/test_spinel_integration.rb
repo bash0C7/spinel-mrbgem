@@ -74,13 +74,14 @@ class TestSpinelIntegration < Test::Unit::TestCase
   def test_cli_writes_a_rubygem_s_module_methods_that_cross_the_contract
     Dir.mktmpdir do |dir|
       out, err = capture_output { Fixtures.tiny_text_gem(dir) }
-      assert_equal "entries: TinyText.ratio TinyText.shout TinyText.vowels\nwrote #{dir}/picoruby-tiny_text (3 entries)\n", out
-      assert_equal "left out TinyText.squeeze: spinel refuses it for changing its argument\n" \
-                   "left out TinyText.plain: spinel types it (sp_RbVal) -> sp_RbVal, which crosses no contract; give its RBS signature with --rbs DIR\n", err
+      assert_equal "entries: TinyText.ratio TinyText.shout TinyText.vowels\nclasses: TinyText TinyText::Count\nwrote #{dir}/picoruby-tiny_text (3 entries)\n", out
+      assert_equal "", err
       gem = File.join(dir, "picoruby-tiny_text")
       assert_equal File.read(File.join(Fixtures::TINY_TEXT, "lib/tiny/text/count.rb")), File.read(File.join(gem, "kernel/load_path/0/tiny/text/count.rb"))
       assert_equal File.read(File.join(Fixtures::TINY_TEXT, "sig/tiny_text.rbs")), File.read(File.join(gem, "kernel/sig/0/tiny_text.rbs"))
-      assert_equal %(require "tiny/text"\n), File.read(File.join(gem, "kernel/tiny_text.rb"))
+      kernel = File.read(File.join(gem, "kernel/tiny_text.rb"))
+      assert_equal %(require "tiny/text"\n\nclass SpinelMrbgemBridge\n), kernel.lines.first(3).join
+      assert_include kernel, "  def self.classes = [TinyText, TinyText::Count]\n"
       assert_include File.read(File.join(gem, "mrbgem.rake")), %(spec.license = "MIT")
     end
   end
@@ -93,9 +94,25 @@ class TestSpinelIntegration < Test::Unit::TestCase
       gems = Fixtures::Gems.new([Gem::Specification.load(File.join(home, "specifications/tiny-text-0.1.0.gemspec"))])
       out, err = capture_output { SpinelMrbgem::CLI.run(["--gem", "tiny-text", "-d", dir], spinel: @spinel, gems:) }
       assert_include out, "entries: TinyText.shout\n"
-      assert_include err, "left out TinyText.vowels: spinel types it (sp_RbVal) -> sp_int, which crosses no contract; give its RBS signature with --rbs DIR\n"
+      assert_equal "", err
       out, = capture_output { SpinelMrbgem::CLI.run(["--gem", "tiny-text", "-d", dir, "--rbs", File.join(Fixtures::TINY_TEXT, "sig")], spinel: @spinel, gems:) }
       assert_include out, "entries: TinyText.ratio TinyText.shout TinyText.vowels\n"
+    end
+  end
+
+  def test_cli_writes_a_rubygem_of_classes
+    Dir.mktmpdir do |dir|
+      out, err = capture_output { Fixtures.tally_gem(dir) }
+      assert_equal "classes: Tally Tally::Counter Tally::Error Tally::Loud Tally::Util\nwrote #{dir}/picoruby-tally (0 entries)\n", out
+      assert_equal "", err
+      rake = File.read(File.join(dir, "picoruby-tally/mrbgem.rake"))
+      assert_include rake, %(classes: [["Tally", "module", nil], ["Tally::Counter", "class", nil], ["Tally::Error", "exception", "StandardError"], ["Tally::Loud", "class", "Tally::Counter"], ["Tally::Util", "module", nil]])
+      Dir.mktmpdir do |gen|
+        lib = @spinel.compile(File.join(dir, "picoruby-tally/kernel/tally.rb"), [], name: "tally", includes: [File.join(dir, "picoruby-tally/kernel/load_path/0")], classes: Fixtures.tally_classes)
+        SpinelMrbgem::Mrbgem.generate(lib, gen)
+        assert_include File.read(File.join(gen, "src/tally_spinel.h")), "sp_Class sp_SpinelMrbgemBridge_s_it(void);"
+        assert File.file?(File.join(gen, "src/proxy.c"))
+      end
     end
   end
 

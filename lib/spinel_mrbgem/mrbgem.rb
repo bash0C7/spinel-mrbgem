@@ -14,7 +14,8 @@ module SpinelMrbgem
     # The gem holds the kernel's files, a copy of spinel-mrbgem, the kernel's modules in mrblib/, an
     # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build. +includes+
     # and +rbs+ are as for Spinel#compile: the gem holds the files spinel loads from the i-th include
-    # in `kernel/load_path/<i>/`, and +rbs+ as `kernel/sig/`.
+    # in `kernel/load_path/<i>/`, and +rbs+ as `kernel/sig/`. mrblib/ declares no module that
+    # +lib.classes+ holds, since proxy.c defines it.
     #: (Library, String, String, ?license: String, ?spinel: Spinel, ?includes: Array[String], ?rbs: String?) -> String
     def write(lib, kernel, out_dir, license: "MIT", spinel: Spinel.new, includes: [], rbs: nil)
       name = lib.name
@@ -25,9 +26,10 @@ module SpinelMrbgem
       vendor_spinel_mrbgem(File.join(dir, "spinel_mrbgem"))
       FileUtils.mkdir_p([File.join(dir, "src"), File.join(dir, "mrblib")])
       FileUtils.touch(File.join(dir, "src", ".keep"))
-      File.write(File.join(dir, "mrblib", "#{name}.rb"), lib.entries.map(&:mod).uniq.map { "module #{_1}\nend\n" }.join)
+      mods = lib.entries.map(&:mod).uniq - lib.classes.map(&:path)
+      File.write(File.join(dir, "mrblib", "#{name}.rb"), mods.map { "module #{_1}\nend\n" }.join)
       entries = lib.entries.map { "#{_1.mod}.#{_1.name}" }
-      roots = { includes: includes.each_index.map { "kernel/load_path/#{_1}" }, rbs: rbs && "kernel/sig" }
+      roots = { includes: includes.each_index.map { "kernel/load_path/#{_1}" }, rbs: rbs && "kernel/sig", classes: lib.classes }
       File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, **roots))
       dir
     end
@@ -48,6 +50,7 @@ module SpinelMrbgem
         File.write(File.join(src, "#{lib.name}_spinel.h"), lib.kernel_h)
         File.write(File.join(src, "#{lib.name}_glue.c"), Glue.source(lib))
         File.write(File.join(src, "binding.c"), Binding.render(lib))
+        File.write(File.join(src, "proxy.c"), Proxy.render(lib)) unless lib.classes.empty?
         File.write(File.join(tmp, "include", "spinel_mrbgem", "#{lib.name}.h"), Glue.header(lib))
         sync(tmp, dir)
       end
@@ -107,13 +110,15 @@ module SpinelMrbgem
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
     # C into the build directory, and adds the build settings and the objects to +spec+. A compile rule
     # of +spec+'s compiler builds the objects into obj/, so a changed header or flag rebuilds them.
-    # +includes+ and +rbs+ are as for Spinel#compile.
-    #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?spinel: Spinel) -> void
-    def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, spinel: Spinel.new)
+    # +includes+ and +rbs+ are as for Spinel#compile, and +classes+ are the `[path, kind, superclass]`
+    # of its +classes+.
+    #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?classes: Array[[String, String, String?]], ?spinel: Spinel) -> void
+    def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, classes: [], spinel: Spinel.new)
       build = spec.build
       other = GEMS[build.name] ||= spec.name
       raise Error, "#{other} and #{spec.name} are both spinel-mrbgem gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
-      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build), includes:, rbs:)
+      classes = classes.map { |path, kind, superclass| Klass.new(path:, kind:, superclass:) }
+      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build), includes:, rbs:, classes:)
       gen = File.join(spec.build_dir, "gen")
       obj = File.join(spec.build_dir, "obj")
       generate(lib, gen)
@@ -206,11 +211,12 @@ module SpinelMrbgem
     end
 
     # The mrbgem.rake that loads the gem's copy of spinel-mrbgem and has +setup+ generate the C at build time
-    # from +kernel+, with +includes+ and +rbs+; each path is relative to the gem's directory.
-    #: (String, Array[String], String, String, ?includes: Array[String], ?rbs: String?) -> String
-    def rake(kernel, entries, name, license, includes: [], rbs: nil)
+    # from +kernel+, with +includes+, +rbs+ and +classes+; each path is relative to the gem's directory.
+    #: (String, Array[String], String, String, ?includes: Array[String], ?rbs: String?, ?classes: Array[Klass]) -> String
+    def rake(kernel, entries, name, license, includes: [], rbs: nil, classes: [])
       path = ->(rel) { "File.join(__dir__, #{rel.inspect})" }
-      roots = [*(", includes: [#{includes.map(&path).join(', ')}]" unless includes.empty?), *(", rbs: #{path.(rbs)}" if rbs)].join
+      roots = [*(", includes: [#{includes.map(&path).join(', ')}]" unless includes.empty?), *(", rbs: #{path.(rbs)}" if rbs),
+               *(", classes: #{classes.map { [_1.path, _1.kind, _1.superclass] }.inspect}" unless classes.empty?)].join
       <<~RUBY
         $LOAD_PATH.unshift(File.join(__dir__, "spinel_mrbgem")) unless $LOAD_PATH.include?(File.join(__dir__, "spinel_mrbgem"))
         require "spinel_mrbgem"

@@ -17,16 +17,17 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   class FakeSpinel
-    attr_reader :compiled, :roots
+    attr_reader :compiled, :roots, :classes
 
     def initialize(lib, files = [])
       @lib = lib
       @files = files
     end
 
-    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil)
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [])
       @compiled = [kernel, entries, name, cc]
       @roots = [includes, rbs]
+      @classes = classes
       @lib
     end
 
@@ -163,6 +164,17 @@ class TestMrbgem < Test::Unit::TestCase
     assert_include rake, %(name: "calc", includes: [File.join(__dir__, "kernel/load_path/0"), File.join(__dir__, "kernel/load_path/1")], rbs: File.join(__dir__, "kernel/sig"))
   end
 
+  def test_a_gem_of_classes_hands_them_to_setup_and_declares_no_module_the_proxy_defines
+    kernel, lib, spinel = kernel_files
+    lib = lib.with(classes: [SpinelMrbgem::Klass.new(path: "Calc", kind: "module", superclass: nil),
+                             SpinelMrbgem::Klass.new(path: "Calc::Box", kind: "class", superclass: nil)])
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, spinel:)
+    assert_equal "module Other\nend\n", File.read(File.join(dir, "mrblib/calc.rb"))
+    rake = File.read(File.join(dir, "mrbgem.rake"))
+    assert_include rake, %(name: "calc", classes: [["Calc", "module", nil], ["Calc::Box", "class", nil]])
+    assert_nothing_raised { RubyVM::InstructionSequence.compile(rake) }
+  end
+
   def test_refuses_a_loaded_file_outside_the_kernel_and_spinel
     kernel, lib, = kernel_files
     stray = File.join(@tmp, "other/stray.rb")
@@ -183,6 +195,12 @@ class TestMrbgem < Test::Unit::TestCase
     spinel = FakeSpinel.new(lib)
     SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", spinel:, **roots)
     spinel
+  end
+
+  def test_setup_gives_spinel_the_classes_of_the_rake
+    spinel = setup_gem(spec(build), classes: [["Tally", "module", nil], ["Tally::Error", "exception", "StandardError"]])
+    assert_equal [SpinelMrbgem::Klass.new(path: "Tally", kind: "module", superclass: nil),
+                  SpinelMrbgem::Klass.new(path: "Tally::Error", kind: "exception", superclass: "StandardError")], spinel.classes
   end
 
   def test_setup_gives_spinel_the_gem_s_include_directories_and_signatures

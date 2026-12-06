@@ -21,7 +21,7 @@ spinel-mrbgem uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit
 | Run a kernel fully native, as spinel compiles it | spinel-mrbgem |
 | Speed up code on the mruby/c VM | spinel-mrbgem |
 | Call a kernel from C | spinel-mrbgem (typed entries) |
-| Run a rubygem's module methods natively | spinel-mrbgem (`--gem`) |
+| Run a rubygem's classes and methods natively | spinel-mrbgem (`--gem`) |
 | Run a kernel on another core | picoruby-multicore (`spec.kernel`) |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
 
@@ -118,20 +118,38 @@ ruby spinel-mrbgem.rb --gem base64 -d build
 (`require "a/b"` for a gem named `a-b` without an `a-b.rb`), and spinel compiles the gem with its
 runtime dependencies. A default gem of Ruby is refused.
 
-- **Entries**: list them as for a kernel, or list none to take the gem's module methods: the public
-  singleton methods, defined in the gem's files, of each top-level module that the `require` defines,
-  whose parameters are all required positional ones. Of these, spinel-mrbgem keeps the ones that cross
-  the contract and prints them on stdout, and names each one it leaves out on stderr.
-- **Types**: spinel types the methods from the `sig/` of the gem and of its dependencies, and from each
-  `--rbs DIR`. A method that no signature types and no code of the gem calls takes untyped values and
-  is left out.
-- **Arguments cross by copy**: spinel refuses a method that changes its argument, as `s.squeeze!` does,
-  and spinel-mrbgem leaves it out.
+The VM gets the gem's classes and modules, and a program uses them as it does in CRuby:
+
+```ruby
+c = Tally::Counter.new("c", start: 5)
+c.bump(2).label(":")                 # => "c:7"
+c.steps(3) { |x| x * 10 }            # mruby only
+Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
+```
+
+- **Classes**: each class and module defined in the gem's files that a constant reaches from a
+  top-level module the `require` defines, with the same name, namespace and superclass. Their methods
+  are the public methods spinel's `--ext-class` table lists, singleton and instance, `new` and the
+  `attr_*` methods among them; a method takes optional arguments and keywords as in the gem.
+- **Values**: `nil`, `true`, `false`, Integer, Float, Symbol and String cross as themselves, Array and
+  Hash element by element, and an object of a class of the gem as that object. A String argument the
+  method changes in place is changed in the caller too.
+- **Exceptions**: a raise in the gem raises the gem's exception class, whose VM class derives from the
+  same builtin class; an exception the block raises reaches the caller as itself.
+- **Blocks**: on mruby, a method yields to the caller's block. On mruby/c, a call with a block raises
+  `NotImplementedError`.
+- **Typed entries**: the module methods whose arguments and return are Integer, Float, bool or String
+  are typed entries too, which skip the conversion. List them as for a kernel, or list none to take
+  the gem's: the public singleton methods of its top-level modules whose parameters are all required
+  positional ones, less the ones spinel refuses for changing an argument and the ones that cross no
+  contract. spinel types them from the `sig/` of the gem and of its dependencies, and from each
+  `--rbs DIR`.
 - **Defaults**: `-o` is the gem's name with each `-` as `_`, and `--license` is the gem's license.
 
-The gem's `kernel/` holds `<name>.rb` with the `require`, the gem's files that spinel loads in
-`load_path/<i>/` (one directory for each require path of the gem and its dependencies), and the
-signatures in `sig/`.
+The gem's `kernel/` holds `<name>.rb` with the `require` and the bridge class through which the VM
+reaches the gem's classes, the gem's files that spinel loads in `load_path/<i>/` (one directory for
+each require path of the gem and its dependencies), and the signatures in `sig/`. The build generates
+`src/proxy.c`, which defines the VM's classes.
 
 ### The gem
 
@@ -208,7 +226,7 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 
 | Call | Gives |
 |---|---|
-| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, and `rbs` is a directory of RBS signatures |
+| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, `rbs` is a directory of RBS signatures, and spinel exports `classes` (each a `SpinelMrbgem::Klass`) through the bridge the kernel holds |
 | `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir` |
 | `SpinelMrbgem::Mrbgem.machine_flags(build)` | the `-m` flags (without `-mllvm`) and the `--target=` flag of an mruby build's compiler flags |
 | `SpinelMrbgem::Mrbgem.target_cc(build)` | the `cc:` for an mruby build: its C compiler with those flags |
@@ -217,7 +235,8 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 | `SpinelMrbgem::Mrbgem.link(spec, lib, stub)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive from the object `stub`, which the caller's compile rule builds from `dir/src/newlib/sp_newlib.c` |
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
 | `SpinelMrbgem::Glue.carries?(entry)` | whether each argument and the return of an entry cross the contract |
-| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories) and `entries` (its module methods, as `--gem` takes them) |
+| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them) and `classes` (its classes and modules) |
+| `SpinelMrbgem::Proxy.bridge(classes)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, and `proxy.c`, the VM's classes over `lib.classes` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.
 

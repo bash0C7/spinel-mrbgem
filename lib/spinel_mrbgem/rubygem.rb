@@ -21,6 +21,31 @@ module SpinelMrbgem
       end
     RUBY
 
+    CLASSES = <<~'RUBY'.freeze
+      feature, *roots = ARGV
+      own = ->(loc) { loc && File.file?(loc[0]) && roots.any? { File.realpath(loc[0]).start_with?("#{_1}/") } }
+      before = Object.constants
+      require feature
+      found = {}
+      walk = lambda do |mod|
+        found[mod] = true
+        mod.constants(false).sort.each do |c|
+          next if mod.autoload?(c) || !own.(mod.const_source_location(c))
+          value = mod.const_get(c, false)
+          walk.(value) if value.is_a?(Module) && value.name == "#{mod.name}::#{c}"
+        end
+      end
+      (Object.constants - before).sort.each do |c|
+        value = Object.const_get(c)
+        walk.(value) if value.is_a?(Module) && own.(Object.const_source_location(c))
+      end
+      found.each_key do |mod|
+        kind = !mod.is_a?(Class) ? "module" : mod <= Exception ? "exception" : "class"
+        sup = mod.is_a?(Class) && (found.key?(mod.superclass) || kind == "exception") ? mod.superclass.name : "-"
+        puts [mod.name, kind, sup].join(" ")
+      end
+    RUBY
+
     attr_reader :spec
 
     # Takes the gem's Gem::Specification and refuses a default gem.
@@ -51,14 +76,35 @@ module SpinelMrbgem
     # singleton methods, defined in the gem's own files, of each top-level module the require
     # defines, whose names C can carry and whose parameters are required positional ones.
     #: () -> Array[String]
-    def entries
-      own = spec.full_require_paths.select { File.directory?(_1) }.map { File.realpath(_1) }
-      out, err, status = Open3.capture3(RbConfig.ruby, *includes.flat_map { ["-I", _1] }, "-e", ENTRIES, feature, *own)
-      raise Error, "ruby could not require #{feature}:\n#{err}" unless status.success?
-      out.lines(chomp: true)
+    def entries = ruby(ENTRIES)
+
+    # The classes and modules, defined in the gem's own files, that CRuby reaches by constant from
+    # each top-level module the require defines; each namespace and superclass comes before what
+    # it holds or derives. An exception class names its superclass whether or not the gem defines it.
+    #: () -> Array[Klass]
+    def classes
+      list = ruby(CLASSES).map { |l| path, kind, sup = l.split(" "); Klass.new(path:, kind:, superclass: sup == "-" ? nil : sup) }
+      ordered = []
+      place = lambda do |k|
+        return if ordered.include?(k)
+        ns = k.path.rpartition("::").first
+        [ns, k.superclass].each { |p| list.find { _1.path == p }&.then(&place) }
+        ordered << k
+      end
+      list.each(&place)
+      ordered
     end
 
     private
+
+    # The lines +script+ prints when CRuby runs it on the gem's feature and its own require paths.
+    #: (String) -> Array[String]
+    def ruby(script)
+      own = spec.full_require_paths.select { File.directory?(_1) }.map { File.realpath(_1) }
+      out, err, status = Open3.capture3(RbConfig.ruby, *includes.flat_map { ["-I", _1] }, "-e", script, feature, *own)
+      raise Error, "ruby could not require #{feature}:\n#{err}" unless status.success?
+      out.lines(chomp: true)
+    end
 
     #: (?Gem::Specification, ?Hash[String, bool]) -> Array[Gem::Specification]
     def specs(from = spec, seen = {})

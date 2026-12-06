@@ -10,9 +10,14 @@ module SpinelMrbgem
     def func = "#{mod}_#{cname.delete_prefix("sp_#{mod}_s_")}"
   end
 
+  # A class or module of a rubygem that the VM gets a class or module for: its constant path, its
+  # kind (class, module or exception) and the path of its superclass.
+  Klass = Data.define(:path, :kind, :superclass)
+
   # What spinel's library output gives for one kernel. +newlib+ is true when spinel built it for a
   # board whose C library is newlib, and then +runtime_dir+ holds spinel's `newlib/` header layer.
-  Library = Data.define(:name, :kernel_c, :kernel_h, :entries, :runtime_dir, :defines, :cflags, :libs, :ldflags, :sources, :newlib)
+  # +classes+ are the classes the kernel's bridge exports (Proxy).
+  Library = Data.define(:name, :kernel_c, :kernel_h, :entries, :runtime_dir, :defines, :cflags, :libs, :ldflags, :sources, :newlib, :classes)
 
   # Drives the spinel compiler and reads its library contract.
   class Spinel
@@ -24,21 +29,25 @@ module SpinelMrbgem
     # Compiles +kernel+ into a library named +name+ exporting +entries+ (`Mod.method`). +cc+ is the
     # build's C compiler; every spinel run gets it as `--cc=<cc>`, so spinel sizes Integer to that target.
     # A `require` also resolves in each directory of +includes+, and +rbs+ is a directory of RBS
-    # signatures for the kernel's methods.
-    #: (String, Array[String], name: String, ?cc: String?, ?includes: Array[String], ?rbs: String?) -> Library
-    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil)
+    # signatures for the kernel's methods. With +classes+, the kernel holds Proxy.bridge for them:
+    # spinel exports the bridge and each class and module of +classes+ through `--ext-class`.
+    #: (String, Array[String], name: String, ?cc: String?, ?includes: Array[String], ?rbs: String?, ?classes: Array[Klass]) -> Library
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [])
       kernel = File.expand_path(kernel)
       flags = [*(cc ? ["--cc=#{cc}"] : []), *roots(includes, rbs)]
+      exported = classes.reject { _1.kind == "exception" }.map(&:path)
+      bridge = classes.empty? ? [] : ["#{Proxy::BRIDGE}.it"]
       Dir.mktmpdir do |dir|
         c_path = File.join(dir, "#{name}_spinel.c")
-        ext = ["--ext-init", "#{name}_spinel", "--ext-entry", entries.join(",")]
+        ext = ["--ext-init", "#{name}_spinel", "--ext-entry", [*entries, *bridge].join(",")]
+        ext += ["--ext-class", [Proxy::BRIDGE, *exported].join(",")] unless classes.empty?
         run(dir, kernel, *flags, "-c", "--no-line-map", *ext, "-o", c_path)
         run(dir, kernel, *flags, *ext, "--emit-symbol-map")
         cnames = symbol_map(Dir[File.join(dir, "*.symbols.json")].first)
         header = File.read(c_path.sub(/\.c\z/, ".h"))
         build = build_report(run(dir, kernel, *flags, "--print-build"))
         Library.new(name:, kernel_c: File.read(c_path), kernel_h: header,
-                    entries: entries.map { |e| entry(e, cnames, header) }, **build)
+                    entries: entries.map { |e| entry(e, cnames, header) }, classes:, **build)
       end
     end
 

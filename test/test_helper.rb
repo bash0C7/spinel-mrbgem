@@ -22,9 +22,26 @@ module Fixtures
 
   def entry(name, ret, *params, mod: "Calc", cname: "sp_#{mod}_s_#{name}") = SpinelMrbgem::Entry.new(mod:, name:, cname:, ret:, params:)
 
-  def library(entries, runtime_dir: "/rt", cflags: [], libs: ["m", "crypt"], ldflags: [], sources: [], newlib: false) =
+  def library(entries, runtime_dir: "/rt", cflags: [], libs: ["m", "crypt"], ldflags: [], sources: [], newlib: false, classes: []) =
     SpinelMrbgem::Library.new(name: "calc", kernel_c: "/* kernel */\n", kernel_h: "/* header */\n", entries:,
-                         runtime_dir:, defines: ["SP_INT_OVERFLOW_MODE_RAISE"], cflags:, libs:, ldflags:, sources:, newlib:)
+                         runtime_dir:, defines: ["SP_INT_OVERFLOW_MODE_RAISE"], cflags:, libs:, ldflags:, sources:, newlib:, classes:)
+
+  TALLY = File.join(GEM_HOME, "gems/tally-0.1.0")
+
+  def tally_spec = Gem::Specification.load(File.join(GEM_HOME, "specifications/tally-0.1.0.gemspec"))
+
+  def tally_classes = [
+    SpinelMrbgem::Klass.new(path: "Tally", kind: "module", superclass: nil),
+    SpinelMrbgem::Klass.new(path: "Tally::Counter", kind: "class", superclass: nil),
+    SpinelMrbgem::Klass.new(path: "Tally::Error", kind: "exception", superclass: "StandardError"),
+    SpinelMrbgem::Klass.new(path: "Tally::Loud", kind: "class", superclass: "Tally::Counter"),
+    SpinelMrbgem::Klass.new(path: "Tally::Util", kind: "module", superclass: nil),
+  ]
+
+  def tally_gem(dir)
+    SpinelMrbgem::CLI.run(["--gem", "tally", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: spinel), gems: Gems.new([tally_spec]))
+    File.join(dir, "picoruby-tally")
+  end
 
   def which(cmd) = ENV["PATH"].split(File::PATH_SEPARATOR).map { File.join(_1, cmd) }.find { File.executable?(_1) }.to_s
 
