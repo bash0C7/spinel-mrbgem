@@ -17,23 +17,27 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   class FakeSpinel
-    attr_reader :compiled
+    attr_reader :compiled, :roots
 
     def initialize(lib, files = [])
       @lib = lib
       @files = files
     end
 
-    def compile(kernel, entries, name:, cc: nil)
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil)
       @compiled = [kernel, entries, name, cc]
+      @roots = [includes, rbs]
       @lib
     end
 
-    def load_files(_kernel) = @files
+    def load_files(_kernel, includes: [])
+      @roots = [includes, nil]
+      @files
+    end
   end
 
   def setup
-    @tmp = Dir.mktmpdir
+    @tmp = File.realpath(Dir.mktmpdir)
     @rt = File.join(@tmp, "rt")
     {
       "spinel_rt.h" => "rt", "sp_gc.c" => "gc", "sp_unicase_map.inc" => "map",
@@ -140,6 +144,25 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal [true, "true"], [status.success?, out]
   end
 
+  def test_a_gem_holds_the_files_of_its_include_directories_and_its_signatures
+    kernel, lib, = kernel_files
+    lib_dir = File.join(@tmp, "gems/tiny-text/lib")
+    text = File.join(lib_dir, "tiny/text.rb")
+    sig = File.join(@tmp, "sig")
+    [text, File.join(lib_dir, "tiny/unused.rb"), File.join(sig, "0/tiny_text.rbs")].each do |f|
+      FileUtils.mkdir_p(File.dirname(f))
+      File.write(f, "# #{File.basename(f)}\n")
+    end
+    spinel = FakeSpinel.new(lib, [kernel, text])
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, spinel:, includes: [lib_dir, File.join(@tmp, "k/hw")], rbs: sig)
+    assert_equal [[lib_dir, File.join(@tmp, "k/hw")], nil], spinel.roots
+    assert_equal %w[kernel/calc.rb kernel/hw/hw.h kernel/hw/sub/regs.h kernel/load_path/0/tiny/text.rb kernel/sig/0/tiny_text.rbs],
+                 files(dir).grep(%r{\Akernel/})
+    assert File.directory?(File.join(dir, "kernel/load_path/1"))
+    rake = File.read(File.join(dir, "mrbgem.rake"))
+    assert_include rake, %(name: "calc", includes: [File.join(__dir__, "kernel/load_path/0"), File.join(__dir__, "kernel/load_path/1")], rbs: File.join(__dir__, "kernel/sig"))
+  end
+
   def test_refuses_a_loaded_file_outside_the_kernel_and_spinel
     kernel, lib, = kernel_files
     stray = File.join(@tmp, "other/stray.rb")
@@ -156,10 +179,15 @@ class TestMrbgem < Test::Unit::TestCase
     Spec.new(name, build, Compiler.new(build.cc.command, [], [], [], []), [], [], File.join(build.build_dir, "mrbgems", name))
   end
 
-  def setup_gem(spec, lib = @lib)
+  def setup_gem(spec, lib = @lib, **roots)
     spinel = FakeSpinel.new(lib)
-    SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", spinel:)
+    SpinelMrbgem::Mrbgem.setup(spec, kernel: "k/calc.rb", entries: %w[Calc.add], name: "calc", spinel:, **roots)
     spinel
+  end
+
+  def test_setup_gives_spinel_the_gem_s_include_directories_and_signatures
+    assert_equal [[], nil], setup_gem(spec(build)).roots
+    assert_equal [["/g/kernel/load_path/0"], "/g/kernel/sig"], setup_gem(spec(build(name: "board")), includes: ["/g/kernel/load_path/0"], rbs: "/g/kernel/sig").roots
   end
 
   def test_setup_compiles_the_kernel_for_the_build_s_compiler_and_carries_spinel_build_settings

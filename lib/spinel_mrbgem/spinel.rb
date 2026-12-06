@@ -23,32 +23,40 @@ module SpinelMrbgem
 
     # Compiles +kernel+ into a library named +name+ exporting +entries+ (`Mod.method`). +cc+ is the
     # build's C compiler; every spinel run gets it as `--cc=<cc>`, so spinel sizes Integer to that target.
-    #: (String, Array[String], name: String, ?cc: String?) -> Library
-    def compile(kernel, entries, name:, cc: nil)
+    # A `require` also resolves in each directory of +includes+, and +rbs+ is a directory of RBS
+    # signatures for the kernel's methods.
+    #: (String, Array[String], name: String, ?cc: String?, ?includes: Array[String], ?rbs: String?) -> Library
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil)
       kernel = File.expand_path(kernel)
-      target = cc ? ["--cc=#{cc}"] : []
+      flags = [*(cc ? ["--cc=#{cc}"] : []), *roots(includes, rbs)]
       Dir.mktmpdir do |dir|
         c_path = File.join(dir, "#{name}_spinel.c")
-        run(dir, kernel, *target, "-c", "--no-line-map", "--ext-init", "#{name}_spinel",
-            "--ext-entry", entries.join(","), "-o", c_path)
-        run(dir, kernel, *target, "--emit-symbol-map")
+        ext = ["--ext-init", "#{name}_spinel", "--ext-entry", entries.join(",")]
+        run(dir, kernel, *flags, "-c", "--no-line-map", *ext, "-o", c_path)
+        run(dir, kernel, *flags, *ext, "--emit-symbol-map")
         cnames = symbol_map(Dir[File.join(dir, "*.symbols.json")].first)
         header = File.read(c_path.sub(/\.c\z/, ".h"))
-        build = build_report(run(dir, kernel, *target, "--print-build"))
+        build = build_report(run(dir, kernel, *flags, "--print-build"))
         Library.new(name:, kernel_c: File.read(c_path), kernel_h: header,
                     entries: entries.map { |e| entry(e, cnames, header) }, **build)
       end
     end
 
-    # The absolute path of each file spinel loads for +kernel+, the kernel first.
-    #: (String) -> Array[String]
-    def load_files(kernel)
+    # The absolute path of each file spinel loads for +kernel+, the kernel first, with a `require`
+    # also resolving in each directory of +includes+.
+    #: (String, ?includes: Array[String]) -> Array[String]
+    def load_files(kernel, includes: [])
       Dir.mktmpdir do |dir|
-        run(dir, File.expand_path(kernel), "--dump-load-graph").lines.filter_map { |l| l.chomp.split(" ", 3)[2] if l.start_with?("file ") }
+        run(dir, File.expand_path(kernel), *roots(includes, nil), "--dump-load-graph").lines.filter_map { |l| l.chomp.split(" ", 3)[2] if l.start_with?("file ") }
       end
     end
 
     private
+
+    #: (Array[String], String?) -> Array[String]
+    def roots(includes, rbs)
+      [*includes.flat_map { ["-I", _1] }, *(rbs ? ["--rbs", rbs] : [])]
+    end
 
     #: (String, *String) -> String
     def run(dir, *args)

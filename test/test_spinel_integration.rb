@@ -71,6 +71,34 @@ class TestSpinelIntegration < Test::Unit::TestCase
     end
   end
 
+  def test_cli_writes_a_rubygem_s_module_methods_that_cross_the_contract
+    Dir.mktmpdir do |dir|
+      out, err = capture_output { Fixtures.tiny_text_gem(dir) }
+      assert_equal "entries: TinyText.ratio TinyText.shout TinyText.vowels\nwrote #{dir}/picoruby-tiny_text (3 entries)\n", out
+      assert_equal "left out TinyText.squeeze: spinel refuses it for changing its argument\n" \
+                   "left out TinyText.plain: spinel types it (sp_RbVal) -> sp_RbVal, which crosses no contract; give its RBS signature with --rbs DIR\n", err
+      gem = File.join(dir, "picoruby-tiny_text")
+      assert_equal File.read(File.join(Fixtures::TINY_TEXT, "lib/tiny/text/count.rb")), File.read(File.join(gem, "kernel/load_path/0/tiny/text/count.rb"))
+      assert_equal File.read(File.join(Fixtures::TINY_TEXT, "sig/tiny_text.rbs")), File.read(File.join(gem, "kernel/sig/0/tiny_text.rbs"))
+      assert_equal %(require "tiny/text"\n), File.read(File.join(gem, "kernel/tiny_text.rb"))
+      assert_include File.read(File.join(gem, "mrbgem.rake")), %(spec.license = "MIT")
+    end
+  end
+
+  def test_a_rubygem_without_signatures_keeps_what_spinel_infers_and_takes_rbs
+    Dir.mktmpdir do |dir|
+      FileUtils.cp_r(Fixtures::GEM_HOME, dir)
+      home = File.join(dir, "gem_home")
+      FileUtils.rm_rf(File.join(home, "gems/tiny-text-0.1.0/sig"))
+      gems = Fixtures::Gems.new([Gem::Specification.load(File.join(home, "specifications/tiny-text-0.1.0.gemspec"))])
+      out, err = capture_output { SpinelMrbgem::CLI.run(["--gem", "tiny-text", "-d", dir], spinel: @spinel, gems:) }
+      assert_include out, "entries: TinyText.shout\n"
+      assert_include err, "left out TinyText.vowels: spinel types it (sp_RbVal) -> sp_int, which crosses no contract; give its RBS signature with --rbs DIR\n"
+      out, = capture_output { SpinelMrbgem::CLI.run(["--gem", "tiny-text", "-d", dir, "--rbs", File.join(Fixtures::TINY_TEXT, "sig")], spinel: @spinel, gems:) }
+      assert_include out, "entries: TinyText.ratio TinyText.shout TinyText.vowels\n"
+    end
+  end
+
   def test_generates_a_binding_with_every_entry_registered
     Dir.mktmpdir do |dir|
       _, lib = Fixtures.calc_tree(dir)

@@ -4,13 +4,42 @@ class TestCLI < Test::Unit::TestCase
   def parse(*argv) = SpinelMrbgem::CLI.parse(argv)
 
   def test_defaults
-    assert_equal({ kernel: "k/calc.rb", entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: "MIT" },
+    assert_equal({ kernel: "k/calc.rb", gem: nil, entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: nil, rbs: [] },
                  parse("k/calc.rb", "Calc.add", "Calc.even?"))
   end
 
   def test_flags
-    opts = parse("calc.rb", "-o", "fast", "Calc.add", "-d", "out", "--license", "BSD-2-Clause")
-    assert_equal ["fast", "out", "BSD-2-Clause"], opts.values_at(:name, :out_dir, :license)
+    opts = parse("calc.rb", "-o", "fast", "Calc.add", "-d", "out", "--license", "BSD-2-Clause", "--rbs", "sig", "--rbs", "more")
+    assert_equal ["fast", "out", "BSD-2-Clause", %w[sig more]], opts.values_at(:name, :out_dir, :license, :rbs)
+  end
+
+  def test_a_rubygem_takes_no_kernel_and_entries_are_optional
+    assert_equal({ kernel: nil, gem: "tiny-text", entries: [], name: "tiny_text", out_dir: ".", license: nil, rbs: [] }, parse("--gem", "tiny-text"))
+    assert_equal ["TinyText.shout"], parse("--gem", "tiny-text", "TinyText.shout")[:entries]
+    assert_equal "entries must be Module.method: k.rb", assert_raise(SpinelMrbgem::Error) { parse("--gem", "tiny-text", "k.rb") }.message
+  end
+
+  class BoxedSpinel
+    attr_reader :entries
+
+    def compile(_kernel, entries, **)
+      @entries = entries
+      Fixtures.library(entries.map { Fixtures.entry(_1.split(".").last, "sp_RbVal", "sp_RbVal", mod: "TinyText") })
+    end
+  end
+
+  def test_a_rubygem_whose_methods_all_take_boxed_values_is_refused
+    spinel = BoxedSpinel.new
+    error = nil
+    _, err = capture_output { error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::CLI.run(["--gem", "tiny-text"], spinel:, gems: Fixtures.gems) } }
+    assert_equal %w[TinyText.plain TinyText.ratio TinyText.shout TinyText.squeeze TinyText.vowels], spinel.entries
+    assert_equal "no module method of tiny-text-0.1.0 crosses the contract; give their RBS signatures with --rbs DIR", error.message
+    assert_equal 5, err.lines.grep(/\Aleft out TinyText\.\w+: spinel types it \(sp_RbVal\) -> sp_RbVal/).length
+  end
+
+  def test_a_rubygem_that_is_not_installed_is_named
+    error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::CLI.run(["--gem", "nope"], gems: Fixtures.gems) }
+    assert_equal "gem nope is not installed", error.message
   end
 
   def test_rejects_missing_entries_and_values
