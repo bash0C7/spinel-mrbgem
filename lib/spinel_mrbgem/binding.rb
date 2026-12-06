@@ -19,6 +19,14 @@ module SpinelMrbgem
       C
     end
 
+    # The C that gives the i-th entry module of +lib+ to +var+: the proxy's class when +lib.classes+
+    # holds the module, else +define+ of its name.
+    #: (Library, String, Integer, String, String) -> String
+    def mod(lib, mod, i, define, type)
+      at = lib.classes.index { _1.path == mod }
+      at ? "  #{type} *m#{i} = sx_proxy_class(#{at});\n" : "  #{type} *m#{i} = #{define.sub('%s', mod)};\n"
+    end
+
     # The arguments of the plain C entry, from locals named after Glue.params.
     #: (Entry) -> String
     def call_args(e)
@@ -56,10 +64,11 @@ module SpinelMrbgem
             if ((intptr_t)(mrb_int)r != r) mrb_raise(mrb, E_RANGE_ERROR, "Integer out of range");
             return (mrb_int)r;
           }
+          #{lib.classes.empty? ? '' : "void sx_proxy_init(mrb_state *mrb);\nstruct RClass *sx_proxy_class(int i);"}
           #{lib.entries.map { cfunc(n, _1) }.join("\n")}
           void mrb_picoruby_#{n}_gem_init(mrb_state *mrb) {
             #{n}_init();
-          #{defines(lib)}}
+          #{lib.classes.empty? ? '' : "  sx_proxy_init(mrb);\n"}#{defines(lib)}}
 
           void mrb_picoruby_#{n}_gem_final(mrb_state *mrb) { (void)mrb; }
         C
@@ -116,7 +125,7 @@ module SpinelMrbgem
       #: (Library) -> String
       def defines(lib)
         lib.entries.group_by(&:mod).each_with_index.map do |(mod, entries), i|
-          "  struct RClass *m#{i} = mrb_define_module(mrb, \"#{mod}\");\n" +
+          Binding.mod(lib, mod, i, 'mrb_define_module(mrb, "%s")', "struct RClass") +
             entries.map { |e| "  mrb_define_class_method(mrb, m#{i}, \"#{e.name}\", sx_#{e.func}, MRB_ARGS_REQ(#{e.params.length}));\n" }.join
         end.join
       end
@@ -143,10 +152,11 @@ module SpinelMrbgem
             msg[sizeof msg - 1] = 0;
             mrbc_raise(vm, k ? k : MRBC_CLASS(RuntimeError), msg);
           }
+          #{lib.classes.empty? ? '' : "void sx_proxy_init(mrbc_vm *vm);\nmrbc_class *sx_proxy_class(int i);"}
           #{lib.entries.map { cfunc(n, _1) }.join("\n")}
           void mrbc_#{n}_init(mrbc_vm *vm) {
             #{n}_init();
-          #{defines(lib)}}
+          #{lib.classes.empty? ? '' : "  sx_proxy_init(vm);\n"}#{defines(lib)}}
         C
       end
 
@@ -187,7 +197,7 @@ module SpinelMrbgem
       #: (Library) -> String
       def defines(lib)
         lib.entries.group_by(&:mod).each_with_index.map do |(mod, entries), i|
-          "  mrbc_class *m#{i} = mrbc_define_module(vm, \"#{mod}\");\n" +
+          Binding.mod(lib, mod, i, 'mrbc_define_module(vm, "%s")', "mrbc_class") +
             entries.map { |e| "  mrbc_define_method(vm, m#{i}, \"#{e.name}\", sx_#{e.func});\n" }.join
         end.join
       end

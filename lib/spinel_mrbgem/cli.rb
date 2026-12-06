@@ -8,24 +8,27 @@ module SpinelMrbgem
 
     USAGE = "usage: spinel-mrbgem (<kernel.rb> <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
 
-    # Writes the gem +argv+ describes. With --gem and no entries, the entries are the gem's module
-    # methods (Rubygem#entries), less those spinel refuses for changing an argument and those whose
-    # types cross no contract. The license is --license's, else the rubygem's, else MIT. +gems+ finds
-    # an installed gem's Gem::Specification by name.
+    # Writes the gem +argv+ describes. With --gem, the VM gets a class or module for each of the gem's
+    # (Rubygem#classes), and with no entries the typed entries are the gem's module methods
+    # (Rubygem#entries) less those spinel refuses for changing an argument and those whose types
+    # cross no contract. The license is --license's, else the rubygem's, else MIT. +gems+ finds an
+    # installed gem's Gem::Specification by name.
     #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
     def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
       Dir.mktmpdir do |tmp|
         tmp = File.realpath(tmp)
         gem = opts[:gem] && rubygem(gems, opts[:gem])
-        kernel = opts[:kernel] || File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, "require #{gem.feature.inspect}\n") }
+        classes = gem ? gem.classes : []
+        kernel = opts[:kernel] || File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, kernel_source(gem, classes)) }
         includes = gem ? gem.includes : []
         rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
         auto = opts[:entries].empty?
         entries = auto ? gem.entries : opts[:entries]
-        raise Error, "#{gem.spec.full_name} defines no public module method that takes required arguments only" if entries.empty?
-        lib = compile(spinel, kernel, entries, auto, name: opts[:name], includes:, rbs:)
+        raise Error, "#{gem.spec.full_name} defines no class, module or module method in its own files" if entries.empty? && classes.empty?
+        lib = compile(spinel, kernel, entries, auto, name: opts[:name], includes:, rbs:, classes:)
         lib = carried(lib, gem) if auto
+        puts "classes: #{classes.map(&:path).join(' ')}" unless classes.empty?
         Dir.mktmpdir { |t| Mrbgem.generate(lib, t) }
         license = opts[:license] || gem&.spec&.license || "MIT"
         dir = Mrbgem.write(lib, kernel, opts[:out_dir], spinel:, license:, includes:, rbs:)
@@ -73,26 +76,35 @@ module SpinelMrbgem
       dest
     end
 
-    # +lib+ with the entries whose types cross the contract; each other entry is named on stderr, and
-    # the entries kept on stdout.
+    # The kernel of +gem+: its `require` and, with +classes+, the bridge for them.
+    #: (Rubygem, Array[Klass]) -> String
+    def kernel_source(gem, classes)
+      ["require #{gem.feature.inspect}\n", *(Proxy.bridge(classes) unless classes.empty?)].join("\n")
+    end
+
+    # +lib+ with the entries whose types cross the contract, named on stdout. Each other entry is
+    # named on stderr unless +lib.classes+ holds its module, which the VM then calls it through.
     #: (Library, Rubygem) -> Library
     def carried(lib, gem)
       kept, left = lib.entries.partition { Glue.carries?(_1) }
-      left.each { warn "left out #{_1.mod}.#{_1.name}: spinel types it (#{_1.params.join(', ')}) -> #{_1.ret}, which crosses no contract; give its RBS signature with --rbs DIR" }
-      raise Error, "no module method of #{gem.spec.full_name} crosses the contract; give their RBS signatures with --rbs DIR" if kept.empty?
-      puts "entries: #{kept.map { "#{_1.mod}.#{_1.name}" }.join(' ')}"
+      left.reject { |e| lib.classes.any? { _1.path == e.mod } }.each do |e|
+        warn "left out #{e.mod}.#{e.name}: spinel types it (#{e.params.join(', ')}) -> #{e.ret}, which crosses no contract; give its RBS signature with --rbs DIR"
+      end
+      raise Error, "no module method of #{gem.spec.full_name} crosses the contract; give their RBS signatures with --rbs DIR" if kept.empty? && lib.classes.empty?
+      puts "entries: #{kept.map { "#{_1.mod}.#{_1.name}" }.join(' ')}" unless kept.empty?
       lib.with(entries: kept)
     end
 
-    # Compiles +entries+; when +auto+, an entry spinel refuses for changing its argument is left out
-    # and named on stderr.
+    # Compiles +entries+; when +auto+, an entry spinel refuses for changing its argument is left out,
+    # and named on stderr unless +classes+ holds its module.
     #: (Spinel, String, Array[String], bool, **untyped) -> Library
     def compile(spinel, kernel, entries, auto, **opts)
       spinel.compile(kernel, entries, **opts)
     rescue Error => e
       bad = e.message[/--ext: (\S+) mutates its parameter/, 1]
-      raise unless auto && entries.include?(bad) && entries != [bad]
-      warn "left out #{bad}: spinel refuses it for changing its argument"
+      classes = opts.fetch(:classes, [])
+      raise unless auto && entries.include?(bad) && (entries != [bad] || !classes.empty?)
+      warn "left out #{bad}: spinel refuses it for changing its argument" unless classes.any? { _1.path == bad.rpartition(".").first }
       compile(spinel, kernel, entries - [bad], auto, **opts)
     end
   end

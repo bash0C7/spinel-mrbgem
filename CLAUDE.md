@@ -2,21 +2,22 @@
 
 spinel-mrbgem = spinel のライブラリ出力（`--ext-init` / `--ext-entry`）で compile した Ruby kernel を、
 PicoRuby mrbgem（mruby VM / mruby/c VM 両対応）に包む外部ツール。
-installed rubygem も `--gem` で kernel にでき、その公開 module method が gem の method になる。
+installed rubygem も `--gem` で kernel にでき、その class と module が VM の class と module になる（spinel の `--ext-class` 契約と kernel の bridge class 越し）。
 kernel の plain C 契約（型付き entry）も同じ gem に入る。別の tool は `lib/spinel_mrbgem` を Ruby API として使い、
 同じ kernel の上に自分の C を組む（README の「The Ruby API」）。
 使い方と picoruby-aot との使い分けは `README.md`。
 
 構成は 1関心=1ファイル:
 
-- `lib/spinel_mrbgem/spinel.rb` — spinel を呼び、`Entry` / `Library` を組み立てる
+- `lib/spinel_mrbgem/spinel.rb` — spinel を呼び、`Entry` / `Klass` / `Library` を組み立てる
 - `lib/spinel_mrbgem/glue.rb` — C 契約: 公開 header（`include/spinel_mrbgem/<n>.h`）と glue TU
 - `lib/spinel_mrbgem/binding.rb` — mruby / mruby/c の module method（`binding.c`）
 - `lib/spinel_mrbgem/mrbgem.rb` — gem ディレクトリと `mrbgem.rake` の書き出し、build 時の C 生成（runtime の同梱を含む）と build 設定（`machine_flags` / `target_cc` / `compile_flags` / `add_flags` / `link`）
-- `lib/spinel_mrbgem/rubygem.rb` — installed rubygem: `require` の解決先（依存 gem 込み）、feature、`sig/`、CRuby で読む公開 module method
+- `lib/spinel_mrbgem/proxy.rb` — rubygem の class: kernel の bridge class（Ruby）と、VM の class を定義して呼び出しを `sp_ext_send_kw` に渡す `proxy.c`
+- `lib/spinel_mrbgem/rubygem.rb` — installed rubygem: `require` の解決先（依存 gem 込み）、feature、`sig/`、CRuby で読む公開 module method と class
 - `lib/spinel_mrbgem/cli.rb` — コマンドライン（kernel か `--gem`）
 
-テストも同じ区切り（`test/test_{glue,binding,mrbgem,rubygem,cli}.rb` + `test/test_*_integration.rb`）。fixture の rubygem は `test/fixtures/gem_home/`（GEM_HOME と同じ配置）。
+テストも同じ区切り（`test/test_{glue,binding,proxy,mrbgem,rubygem,cli}.rb` + `test/test_*_integration.rb`）。fixture の rubygem は `test/fixtures/gem_home/`（GEM_HOME と同じ配置）。
 
 > グローバル / 親ディレクトリの CLAUDE.md の規律はすべて継承する。
 

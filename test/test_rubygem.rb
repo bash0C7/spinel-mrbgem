@@ -15,6 +15,11 @@ class TestRubygem < Test::Unit::TestCase
     assert_equal %w[TinyText.plain TinyText.ratio TinyText.shout TinyText.squeeze TinyText.vowels], @gem.entries
   end
 
+  def test_the_classes_come_namespace_and_superclass_first
+    assert_equal Fixtures.tally_classes, SpinelMrbgem::Rubygem.new(Fixtures.tally_spec).classes
+    assert_equal %w[TinyText TinyText::Count], @gem.classes.map(&:path)
+  end
+
   def test_refuses_a_default_gem
     spec = Gem::Specification.new { |s| s.name = "kit"; s.version = "1.0" }
     spec.loaded_from = File.join(Gem.default_specifications_dir, "kit-1.0.gemspec")
