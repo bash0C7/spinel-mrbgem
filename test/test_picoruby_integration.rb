@@ -128,6 +128,45 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     rescue ArgumentError => e
       p [e.class, e.message]
     end
+    def stored(h)
+      h.on(:r) { |x| return x * 3 }
+      h.now(:r, 5)
+      :no
+    end
+    p stored(h)
+    h.on(:em) { |x| raise ArgumentError, "" }
+    begin
+      h.now(:em, 1)
+    rescue ArgumentError => e
+      p e.message
+    end
+    class Tagged < StandardError
+      attr_accessor :v
+    end
+    h.on(:same) { |x| e = Tagged.new("same"); e.v = x; raise e }
+    begin
+      h.fire_all(:same, [1, 2])
+    rescue Tagged => e
+      p e.v
+    end
+    h.start(:same, 7)
+    h.fire(:dbl, 1)
+    begin
+      h.join
+    rescue Tagged => e
+      p e.v
+    end
+    Relay.on_poke { |x| raise MyErr, "m" * 300 }
+    begin
+      Relay.poke("1")
+    rescue MyErr => e
+      p e.message.size
+    end
+    class Custom < ArgumentError
+      def message = "custom"
+    end
+    h.on(:custom) { |x| raise Custom, "orig" }
+    p h.guard(:custom, 1)
   RUBY
 
   RELAY_EXPECTED = <<~OUT
@@ -149,6 +188,12 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     7
     "go-a"
     [MyErr, "my 4"]
+    15
+    ""
+    1
+    7
+    300
+    "rescued custom"
   OUT
 
   VMS = {

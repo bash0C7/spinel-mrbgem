@@ -54,9 +54,14 @@ module SpinelMrbgem
                          mrb_raise(mrb, k, #{n}_error_message());
                        C
                      else
-                       "mrb_exc_raise(mrb, sx_proxy_exception(mrb, #{n}_error_origin(), #{n}_error_message()));\n"
+                       "mrb_exc_raise(mrb, sx_proxy_exception(mrb, #{n}_error_origin(), #{n}_error_message(), #{n}_error_object()));\n"
                      end
-        proxy = lib.classes.empty? ? "" : "mrb_value sx_proxy_exception(mrb_state *mrb, const char *cls, const char *msg);\nconst char *#{n}_error_origin(void);\n"
+        proxy = if lib.classes.empty?
+                  ""
+                else
+                  "mrb_value sx_proxy_exception(mrb_state *mrb, const char *cls, const char *msg, void *obj);\n" \
+                    "const char *#{n}_error_origin(void);\nvoid *#{n}_error_object(void);\n"
+                end
         <<~C
           #include <mruby.h>
           #include <mruby/string.h>

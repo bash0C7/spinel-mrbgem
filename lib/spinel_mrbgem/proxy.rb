@@ -157,16 +157,24 @@ module SpinelMrbgem
         up_cross = @cross
         @asker = inbox
         @cross = cross
-        r = begin
-          [pr.call(*args), nil]
-        rescue Exception => e
-          [nil, e]
+        r = [nil, ThreadError.new("the block did not finish")]
+        begin
+          Thread.handle_interrupt(Exception => :never) do
+            r = begin
+              [pr.call(*args), nil]
+            rescue Exception => e
+              [nil, e]
+            end
+          end
+        ensure
+          @asker = up
+          @cross = up_cross
+          begin
+            inbox.push([3, r]) unless inbox.closed?
+          rescue ClosedQueueError
+            nil
+          end
         end
-        @asker = up
-        @cross = up_cross
-        inbox.push([3, r]) unless inbox.closed?
-      rescue ClosedQueueError
-        nil
       end
 
       def self.ask(pr, args, cross)
@@ -278,6 +286,7 @@ module SpinelMrbgem
           #include <mruby/data.h>
           #include <mruby/error.h>
           #include <mruby/hash.h>
+          #include <mruby/proc.h>
           #include <mruby/string.h>
           #include <mruby/variable.h>
 
@@ -303,22 +312,27 @@ module SpinelMrbgem
             const char *name;
             const char *err;
             int nomethod;
-            unsigned long id;
             void *bk;
             sp_RbVal *keep;
             sp_RbVal recv, kwv, blkv;
             sp_RbVal *args;
           } sx_call;
 
-          typedef struct { sp_Proc *proc; mrb_int slot; unsigned long owner; void *home; } sx_blk;
+          typedef struct { sp_Proc *proc; mrb_int slot; void *home; } sx_blk;
           typedef struct { mrb_int slot; int brk; char name[]; } sx_tag;
-          typedef struct { const char *cls; char *msg; mrb_int slot; unsigned long owner; } sx_raised;
+          typedef struct {
+            void *obj;
+            sp_int kept;
+            mrb_int slot, blk_slot;
+            int live, cross, brk;
+            struct mrb_context *ctx;
+            const struct REnv *home;
+          } sx_raised;
           #define SX_RAISED 64
           static mrb_state *sx_mrb;
           static mrb_value sx_reg;
           static mrb_int *sx_free_slots, *sx_dead;
-          static int sx_nfree, sx_cfree, sx_ndead, sx_cdead, sx_next_raised, sx_depth, sx_ntags, sx_ctags;
-          static unsigned long sx_calls;
+          static int sx_nfree, sx_cfree, sx_ndead, sx_cdead, sx_next_raised, sx_ntags, sx_ctags;
           static sx_raised sx_raises[SX_RAISED];
           static sx_tag **sx_tags;
           static const char *const sx_std[] = {
@@ -371,13 +385,12 @@ module SpinelMrbgem
             SX_UNLOCK();
           }
           static void sx_drop_raised(mrb_state *mrb, sx_raised *e) {
-            if (!e->msg) return;
-            free(e->msg);
-            e->msg = NULL;
+            if (!e->live) return;
+            e->live = 0;
             sx_release(mrb, e->slot);
-          }
-          static void sx_forget(mrb_state *mrb) {
-            for (int i = 0; i < SX_RAISED; i++) sx_drop_raised(mrb, &sx_raises[i]);
+            if (e->ctx) sx_release(mrb, e->blk_slot);
+            sp_RbVal id = sp_box_int(e->kept);
+            sx_b("drop", 1, &id);
           }
           static const char *sx_tag_for(mrb_state *mrb, const char *name, struct RClass *vm, int brk) {
             for (int i = 0; i < sx_ntags; i++) {
@@ -396,16 +409,50 @@ module SpinelMrbgem
             for (int i = 0; cls && i < sx_ntags; i++) if (sx_tags[i]->name == cls) return sx_tags[i];
             return NULL;
           }
-          static void sx_record(mrb_state *mrb, const char *cls, const char *text, mrb_int len, mrb_value exc, unsigned long owner) {
+          static void sx_record(mrb_state *mrb, sp_RbVal obj, mrb_value exc, int cross, sx_blk *b) {
             sx_raised *e = &sx_raises[sx_next_raised];
             sx_next_raised = (sx_next_raised + 1) % SX_RAISED;
             sx_drop_raised(mrb, e);
-            e->cls = cls;
-            e->msg = (char *)malloc((size_t)len + 1);
-            memcpy(e->msg, text, (size_t)len);
-            e->msg[len] = 0;
+            e->obj = obj.v.p;
+            e->kept = sx_b("keep", 1, &obj).v.i;
             e->slot = sx_hold(mrb, exc);
-            e->owner = owner;
+            e->cross = cross;
+            e->ctx = NULL;
+            if (!mrb_exception_p(exc)) {
+              mrb_value blk = mrb_ary_ref(mrb, sx_reg, b->slot);
+              const struct RProc *p = mrb_proc_ptr(blk);
+              uintptr_t to = ((struct RBreak *)mrb_obj_ptr(exc))->ci_break_index;
+              e->ctx = mrb->c;
+              e->blk_slot = sx_hold(mrb, blk);
+              e->brk = to >= 1 && mrb->c->cibase + to <= mrb->c->ci && mrb->c->cibase[to - 1].proc == p->upper;
+              e->home = NULL;
+              while (p->upper && !MRB_PROC_SCOPE_P(p) && !MRB_PROC_STRICT_P(p)) {
+                e->home = MRB_PROC_ENV(p);
+                p = p->upper;
+              }
+            }
+            e->live = 1;
+          }
+          static int sx_jump_alive(mrb_state *mrb, sx_raised *e, mrb_value jump) {
+            uintptr_t to = ((struct RBreak *)mrb_obj_ptr(jump))->ci_break_index;
+            uintptr_t top = (uintptr_t)(mrb->c->ci - mrb->c->cibase);
+            if (e->cross || e->ctx != mrb->c || to > top) return 0;
+            if (e->brk) {
+              const struct RProc *p = mrb_proc_ptr(mrb_ary_ref(mrb, sx_reg, e->blk_slot));
+              return !MRB_PROC_ORPHAN_P(p) && to >= 1 && mrb->c->cibase[to - 1].proc == p->upper;
+            }
+            for (uintptr_t i = 0; i <= top; i++) if (mrb->c->cibase[i].u.env == e->home) return e->home != NULL;
+            return 0;
+          }
+          static mrb_value sx_recorded(mrb_state *mrb, void *obj) {
+            for (int k = 1; obj && k <= SX_RAISED; k++) {
+              sx_raised *e = &sx_raises[(sx_next_raised + SX_RAISED - k) % SX_RAISED];
+              if (!e->live || e->obj != obj) continue;
+              mrb_value exc = mrb_ary_ref(mrb, sx_reg, e->slot);
+              if (!e->ctx || sx_jump_alive(mrb, e, exc)) return exc;
+              return mrb_exc_new_str(mrb, mrb_class_get(mrb, "LocalJumpError"), mrb_str_new_cstr(mrb, e->brk ? "break from proc-closure" : "unexpected return"));
+            }
+            return mrb_nil_value();
           }
           static int sx_exception_class_p(mrb_state *mrb, struct RClass *k) {
             for (; k; k = k->super) if (k == mrb->eException_class) return 1;
@@ -568,6 +615,18 @@ module SpinelMrbgem
             return mrb_nil_value();
           }
 
+          static mrb_value sx_message_run(mrb_state *mrb, void *p) {
+            return mrb_funcall(mrb, *(mrb_value *)p, "message", 0);
+          }
+          static mrb_value sx_message(mrb_state *mrb, mrb_value exc) {
+            mrb_bool failed = 0;
+            sp_native_enter();
+            mrb_value s = mrb_protect_error(mrb, sx_message_run, &exc, &failed);
+            sp_native_leave();
+            if (!failed && mrb_string_p(s)) return s;
+            struct RBasic *m = mrb_exc_ptr(exc)->mesg;
+            return m && m->tt == MRB_TT_STRING ? mrb_obj_value(m) : mrb_str_new_cstr(mrb, mrb_obj_classname(mrb, exc));
+          }
           typedef struct { mrb_value blk; mrb_int argc; mrb_value *argv; } sx_yielded;
           static mrb_value sx_yield_run(mrb_state *mrb, void *p) {
             sx_yielded *y = (sx_yielded *)p;
@@ -611,23 +670,23 @@ module SpinelMrbgem
             if (failed) {
               const char *text = "break from proc-closure", *tag;
               mrb_int len = (mrb_int)strlen(text);
-              unsigned long owner = 0;
               if (mrb_exception_p(r)) {
                 struct RClass *k = mrb_obj_class(mrb, r);
                 tag = sx_tag_for(mrb, sx_known(mrb, k), k, 0);
-                struct RBasic *m = mrb_exc_ptr(r)->mesg;
-                mrb_value s = m && m->tt == MRB_TT_STRING ? mrb_obj_value(m) : mrb_str_new_cstr(mrb, mrb_obj_classname(mrb, r));
+                mrb_value s = sx_message(mrb, r);
                 text = RSTRING_PTR(s);
                 len = RSTRING_LEN(s);
               } else {
-                sp_RbVal cross = sx_b("cross", 0, NULL);
                 tag = sx_tag_for(mrb, "Exception", NULL, 1);
-                if (cross.tag == SP_TAG_NIL || (cross.tag == SP_TAG_BOOL && !cross.v.b)) owner = b->owner;
               }
-              sx_record(mrb, tag, text, len, r, owner);
-              const char *raised_msg = sx_raises[(sx_next_raised + SX_RAISED - 1) % SX_RAISED].msg;
+              sp_RbVal cross = sx_b("cross", 0, NULL);
+              const char *sm = sp_str_from_bytes(text, (sp_int)len);
+              SP_GC_ROOT(sm);
+              sp_RbVal xv = sp_box_nullable_obj((void *)sp_exc_new(tag, sp_exc_msg_given(sm)), SP_BUILTIN_EXCEPTION);
+              SP_GC_ROOT_RBVAL(xv);
+              sx_record(mrb, xv, r, !(cross.tag == SP_TAG_NIL || (cross.tag == SP_TAG_BOOL && !cross.v.b)), b);
               mrb_gc_arena_restore(mrb, ai);
-              sp_raise_cls(tag, raised_msg);
+              sp_raise_poly(xv);
             }
             sp_RbVal out = sx_in(&c, r);
             SP_GC_ROOT_RBVAL(out);
@@ -639,7 +698,6 @@ module SpinelMrbgem
             sx_blk *b = (sx_blk *)sp_gc_alloc(sizeof(sx_blk), sx_blk_fin, sx_blk_scan);
             SP_GC_ROOT(b);
             c->bk = b;
-            b->owner = c->id;
             b->slot = sx_hold(mrb, blk);
             b->proc = sp_proc_new((void *)sx_yield, b, sx_cap_scan);
             return sp_box_proc(b->proc);
@@ -659,12 +717,9 @@ module SpinelMrbgem
           }
           static int sx_run(mrb_state *mrb, void (*body)(void *), void *ctx, const char **cls, const char **msg) {
             sx_bury(mrb);
-            if (!sx_depth) sx_forget(mrb);
-            sx_depth++;
             int d = sp_native_callback_enter();
             int raised = #{n}_spinel_try(body, ctx, cls, msg);
             sp_native_callback_leave(d);
-            sx_depth--;
             return raised;
           }
           int sx_proxy_try(void (*body)(void *), void *ctx, const char **cls, const char **msg) {
@@ -757,19 +812,15 @@ module SpinelMrbgem
             }
             return sx_exception_class_p(mrb, k) ? k : E_RUNTIME_ERROR;
           }
-          static mrb_value sx_exception(mrb_state *mrb, const char *cls, const char *msg, unsigned long owner) {
+          static mrb_value sx_exception(mrb_state *mrb, const char *cls, const char *msg, void *obj) {
+            mrb_value exc = sx_recorded(mrb, obj);
+            if (!mrb_nil_p(exc)) return exc;
             sx_tag *t = sx_tag_of(cls);
-            if (!t) return mrb_exc_new_str(mrb, sx_error(mrb, cls ? cls : ""), mrb_str_new_cstr(mrb, msg));
-            for (int k = 1; k <= SX_RAISED; k++) {
-              sx_raised *e = &sx_raises[(sx_next_raised + SX_RAISED - k) % SX_RAISED];
-              if (!e->msg || e->cls != cls || strcmp(e->msg, msg) || (t->brk && e->owner != owner)) continue;
-              return mrb_ary_ref(mrb, sx_reg, e->slot);
-            }
-            if (t->brk) return mrb_exc_new_str(mrb, mrb_class_get(mrb, "LocalJumpError"), mrb_str_new_cstr(mrb, msg));
-            return mrb_exc_new_str(mrb, mrb_class_ptr(mrb_ary_ref(mrb, sx_reg, t->slot)), mrb_str_new_cstr(mrb, msg));
+            struct RClass *k = !t ? sx_error(mrb, cls ? cls : "") : t->brk ? mrb_class_get(mrb, "LocalJumpError") : mrb_class_ptr(mrb_ary_ref(mrb, sx_reg, t->slot));
+            return mrb_exc_new_str(mrb, k, mrb_str_new_cstr(mrb, msg ? msg : ""));
           }
-          mrb_value sx_proxy_exception(mrb_state *mrb, const char *cls, const char *msg) {
-            return sx_exception(mrb, cls, msg ? msg : "", 0);
+          mrb_value sx_proxy_exception(mrb_state *mrb, const char *cls, const char *msg, void *obj) {
+            return sx_exception(mrb, cls, msg, obj);
           }
           static mrb_value sx_send(mrb_state *mrb, mrb_value self) {
             sx_call c;
@@ -790,15 +841,15 @@ module SpinelMrbgem
               name[nlen] = 0;
               c.name = name;
             }
-            c.id = ++sx_calls;
             const char *cls = 0, *msg = 0;
             int raised = sx_run(mrb, sx_body, &c, &cls, &msg);
             if (raised) {
+              void *obj = sp_exc_obj[sp_exc_top];
               size_t ml = msg ? strlen(msg) : 0;
               char *text = (char *)malloc(ml + 1);
               memcpy(text, msg ? msg : "", ml);
               text[ml] = 0;
-              mrb_value exc = sx_exception(mrb, cls, text, c.id);
+              mrb_value exc = sx_exception(mrb, cls, text, obj);
               free(text);
               mrb_exc_raise(mrb, exc);
             }

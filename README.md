@@ -141,8 +141,9 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
 - **Exceptions**: a raise in the gem raises the gem's exception class. The superclass of its VM class is
   the gem's superclass when the gem defines it, else the VM's builtin class of the superclass's name, else
   `StandardError`. An exception the block raises reaches the gem with its message, as an exception of its
-  class or of the nearest superclass that is a class of the gem or a builtin exception class, and reaches
-  the caller as itself.
+  class or of the nearest superclass that is a class of the gem or a builtin exception class. It reaches
+  the caller as itself while it is among the last 64 that blocks raised, and after that as a new exception
+  of its class and message.
 - **Blocks**: on mruby, a method yields to the caller's block, and the gem can keep the block and call it
   later, from its threads too. Every block runs on the VM's thread:
   - In a gem that starts threads, each call from the VM runs on one thread of the gem that stands for the
@@ -150,6 +151,8 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
     call and meanwhile runs the blocks the gem's threads call.
   - A block that a thread calls while the VM is outside every call into the gem runs during the VM's next
     call into the gem.
+  - A `break` or `return` in a block passes through the gem as an exception of class `Exception`, which
+    the gem's `rescue Exception` catches.
   - A call whose thread ends before the call returns raises `ThreadError`.
   - An exception that a thread of the gem raises into the VM's thread while it waits reaches the VM once
     the call returns.

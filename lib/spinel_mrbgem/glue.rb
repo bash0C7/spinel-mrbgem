@@ -89,7 +89,9 @@ module SpinelMrbgem
       proxy = lib.classes.empty? ? "" : <<~C
         int sx_proxy_try(void (*body)(void *), void *ctx, const char **cls, const char **msg);
         static const char *sx_origin;
+        static void *sx_origin_obj;
         const char *#{n}_error_origin(void) { return sx_origin; }
+        void *#{n}_error_object(void) { return sx_origin_obj; }
         static inline char *sx_dup(const char *s, size_t n) {
           char *d = (char *)malloc(n ? n : 1);
           memcpy(d, s, n);
@@ -139,7 +141,7 @@ module SpinelMrbgem
           int raised = #{try}(body, ctx, &cls, &msg);
           sp_native_callback_leave(d);
           if (!raised) return 0;
-          #{lib.classes.empty? ? '' : 'sx_origin = cls;'}
+          #{lib.classes.empty? ? '' : 'sx_origin = cls; sx_origin_obj = sp_exc_obj[sp_exc_top];'}
           strncpy(sx_cls, cls ? cls : "", sizeof sx_cls - 1);
           strncpy(sx_msg, msg ? msg : "", sizeof sx_msg - 1);
           return 1;

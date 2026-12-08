@@ -46,6 +46,15 @@ class TestProxy < Test::Unit::TestCase
     assert_equal "bad", assert_raise(ArgumentError) { bridge.call(-> { bridge.ask(bad, [1], false) }) }.message
   end
 
+  def test_the_mailbox_hands_an_interrupt_during_a_block_to_the_vm_after_the_call
+    bridge = mailbox
+    main = Thread.current
+    pr = ->(_) { main.raise(ArgumentError, "aimed at the VM"); sleep 0.05; :done }
+    got = nil
+    e = assert_raise(ArgumentError) { bridge.call(-> { got = bridge.ask(pr, [0], false) }) }
+    assert_equal ["aimed at the VM", :done], [e.message, got]
+  end
+
   def test_the_mailbox_answers_a_call_whose_thread_ends_and_goes_on
     bridge = mailbox
     assert_raise(ThreadError) { bridge.call(-> { Thread.current.kill }) }
