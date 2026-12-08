@@ -35,12 +35,9 @@ module SpinelMrbgem
     def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [])
       kernel = File.expand_path(kernel)
       flags = [*(cc ? ["--cc=#{cc}"] : []), *roots(includes, rbs)]
-      exported = classes.reject { _1.kind == "exception" }.map(&:path)
-      bridge = classes.empty? ? [] : ["#{Proxy::BRIDGE}.it"]
+      ext = ext(name, entries, classes)
       Dir.mktmpdir do |dir|
         c_path = File.join(dir, "#{name}_spinel.c")
-        ext = ["--ext-init", "#{name}_spinel", "--ext-entry", [*entries, *bridge].join(",")]
-        ext += ["--ext-class", [Proxy::BRIDGE, *exported].join(",")] unless classes.empty?
         run(dir, kernel, *flags, "-c", "--no-line-map", *ext, "-o", c_path)
         run(dir, kernel, *flags, *ext, "--emit-symbol-map")
         cnames = symbol_map(Dir[File.join(dir, "*.symbols.json")].first)
@@ -48,6 +45,16 @@ module SpinelMrbgem
         build = build_report(run(dir, kernel, *flags, "--print-build"))
         Library.new(name:, kernel_c: File.read(c_path), kernel_h: header,
                     entries: entries.map { |e| entry(e, cnames, header) }, classes:, **build)
+      end
+    end
+
+    # Whether the library of +kernel+ that exports +classes+ starts threads: spinel builds it with
+    # `SP_THREADS`. +name+, +includes+ and +rbs+ are as for #compile.
+    #: (String, name: String, classes: Array[Klass], ?includes: Array[String], ?rbs: String?) -> bool
+    def threads?(kernel, name:, classes:, includes: [], rbs: nil)
+      Dir.mktmpdir do |dir|
+        report = run(dir, File.expand_path(kernel), *roots(includes, rbs), "-c", *ext(name, [], classes), "-o", File.join(dir, "probe.c"), "--print-build")
+        build_report(report)[:defines].include?("SP_THREADS")
       end
     end
 
@@ -61,6 +68,15 @@ module SpinelMrbgem
     end
 
     private
+
+    # The flags of the library +name+ that exports +entries+ and, through the bridge, +classes+.
+    #: (String, Array[String], Array[Klass]) -> Array[String]
+    def ext(name, entries, classes)
+      exported = classes.reject { _1.kind == "exception" }.map(&:path)
+      bridge = classes.empty? ? [] : ["#{Proxy::BRIDGE}.it"]
+      flags = ["--ext-init", "#{name}_spinel", "--ext-entry", [*entries, *bridge].join(",")]
+      flags + (classes.empty? ? [] : ["--ext-class", [Proxy::BRIDGE, *exported].join(",")])
+    end
 
     #: (Array[String], String?) -> Array[String]
     def roots(includes, rbs)

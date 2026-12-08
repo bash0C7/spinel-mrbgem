@@ -140,9 +140,24 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
   method changes in place is changed in the caller too.
 - **Exceptions**: a raise in the gem raises the gem's exception class. The superclass of its VM class is
   the gem's superclass when the gem defines it, else the VM's builtin class of the superclass's name, else
-  `StandardError`. An exception the block raises reaches the caller as itself.
-- **Blocks**: on mruby, a method yields to the caller's block. On mruby/c, a call with a block raises
-  `NotImplementedError`.
+  `StandardError`. An exception the block raises reaches the gem with its message, as an exception of its
+  class or of the nearest superclass that is a class of the gem or a builtin exception class. It reaches
+  the caller as itself while it is among the last 64 that blocks raised, and after that as a new exception
+  of its class and message.
+- **Blocks**: on mruby, a method yields to the caller's block, and the gem can keep the block and call it
+  later, from its threads too. Every block runs on the VM's thread:
+  - In a gem that starts threads, each call from the VM runs on one thread of the gem that stands for the
+    VM, and a call a block makes runs on the thread that called the block. The VM's thread waits for the
+    call and meanwhile runs the blocks the gem's threads call.
+  - A block that a thread calls while the VM is outside every call into the gem runs during the VM's next
+    call into the gem.
+  - A `break` or `return` in a block passes through the gem as an exception of class `Exception`, which
+    the gem's `rescue Exception` catches.
+  - A call whose thread ends before the call returns raises `ThreadError`.
+  - An exception that a thread of the gem raises into the VM's thread while it waits reaches the VM once
+    the call returns.
+
+  On mruby/c, a call with a block raises `NotImplementedError`.
 - **Typed entries**: the module methods whose arguments and return are Integer, Float, bool or String
   are typed entries too, which skip the conversion. List them as for a kernel, or list none to take
   the gem's: the public singleton methods of its top-level modules whose parameters are all required
@@ -231,6 +246,7 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 | Call | Gives |
 |---|---|
 | `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, `rbs` is a directory of RBS signatures, and spinel exports `classes` (each a `SpinelMrbgem::Klass`) through the bridge the kernel holds |
+| `SpinelMrbgem::Spinel.new.threads?(kernel, name:, classes:, includes:, rbs:)` | whether that library starts threads |
 | `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir` |
 | `SpinelMrbgem::Mrbgem.machine_flags(build)` | the `-m` flags (without `-mllvm`) and the `--target=` flag of an mruby build's compiler flags |
 | `SpinelMrbgem::Mrbgem.target_cc(build)` | the `cc:` for an mruby build: its C compiler with those flags |
@@ -240,7 +256,7 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
 | `SpinelMrbgem::Glue.carries?(entry)` | whether each argument and the return of an entry cross the contract |
 | `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them) and `classes` (its classes and modules) |
-| `SpinelMrbgem::Proxy.bridge(classes)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, and `proxy.c`, the VM's classes over `lib.classes` |
+| `SpinelMrbgem::Proxy.bridge(classes, threads:)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, with the mailbox of a library that starts threads when `threads`, and `proxy.c`, the VM's classes over `lib.classes` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.
 

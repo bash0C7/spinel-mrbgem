@@ -23,6 +23,9 @@ module SpinelMrbgem
         kernel = opts[:kernel] || File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, kernel_source(gem, classes)) }
         includes = gem ? gem.includes : []
         rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
+        if !classes.empty? && spinel.threads?(kernel, name: opts[:name], classes:, includes:, rbs:)
+          File.write(kernel, kernel_source(gem, classes, threads: true))
+        end
         auto = opts[:entries].empty?
         entries = auto ? gem.entries : opts[:entries]
         raise Error, "#{gem.spec.full_name} defines no class, module or module method in its own files" if entries.empty? && classes.empty?
@@ -76,10 +79,11 @@ module SpinelMrbgem
       dest
     end
 
-    # The kernel of +gem+: its `require` and, with +classes+, the bridge for them.
-    #: (Rubygem, Array[Klass]) -> String
-    def kernel_source(gem, classes)
-      ["require #{gem.feature.inspect}\n", *(Proxy.bridge(classes) unless classes.empty?)].join("\n")
+    # The kernel of +gem+: its `require` and, with +classes+, the bridge for them, with the mailbox when
+    # +threads+.
+    #: (Rubygem, Array[Klass], ?threads: bool) -> String
+    def kernel_source(gem, classes, threads: false)
+      ["require #{gem.feature.inspect}\n", *(Proxy.bridge(classes, threads:) unless classes.empty?)].join("\n")
     end
 
     # +lib+ with the entries whose types cross the contract, named on stdout. Each other entry is

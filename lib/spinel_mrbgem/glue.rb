@@ -77,22 +77,59 @@ module SpinelMrbgem
     # The glue translation unit: the typed entries over the kernel.
     #: (Library) -> String
     def source(lib)
-      [prelude(lib, lib.name), *lib.entries.map { entry(lib.name, _1) }].join("\n")
+      [prelude(lib, lib.name), *lib.entries.map { entry(lib.name, _1, copy: !lib.classes.empty?) }].join("\n")
     end
 
+    # The prelude: init, the last error, the copy of a returned String that the caller reads, and
+    # `sx_try`, which runs an entry's body through proxy.c's `sx_proxy_try` when +lib.classes+ holds
+    # classes, and else through spinel's try frame.
     #: (Library, String) -> String
     def prelude(lib, n)
+      try = lib.classes.empty? ? "#{lib.name}_spinel_try" : "sx_proxy_try"
+      proxy = lib.classes.empty? ? "" : <<~C
+        int sx_proxy_try(void (*body)(void *), void *ctx, const char **cls, const char **msg);
+        static const char *sx_origin;
+        static void *sx_origin_obj;
+        const char *#{n}_error_origin(void) { return sx_origin; }
+        void *#{n}_error_object(void) { return sx_origin_obj; }
+        static inline char *sx_dup(const char *s, size_t n) {
+          char *d = (char *)malloc(n ? n : 1);
+          memcpy(d, s, n);
+          return d;
+        }
+      C
       <<~C
+        #include <stdlib.h>
         #include <string.h>
         #include "#{lib.name}_spinel.h"
         #include "spinel_mrbgem/#{lib.name}.h"
-
+        #{proxy}
         static char sx_cls[64];
         static char sx_msg[256];
+        static char *sx_ret_buf;
+        static size_t sx_ret_cap;
+
+        static inline const char *sx_take(const char *s, size_t n) {
+          if (!s) return NULL;
+          char *d = (char *)malloc(n + 1);
+          memcpy(d, s, n);
+          d[n] = 0;
+          return d;
+        }
+        static inline const char *sx_keep_str(const char *s, size_t n) {
+          if (!s) return NULL;
+          if (n + 1 > sx_ret_cap) {
+            sx_ret_cap = n + 1;
+            sx_ret_buf = (char *)realloc(sx_ret_buf, sx_ret_cap);
+          }
+          memcpy(sx_ret_buf, s, n);
+          sx_ret_buf[n] = 0;
+          return sx_ret_buf;
+        }
 
         void #{n}_init(void) {
           static bool ready;
-          if (!ready) { ready = true; #{lib.name}_spinel(); }
+          if (!ready) { ready = true; #{lib.name}_spinel(); sp_native_enter(); }
         }
         const char *#{n}_error_class(void) { return sx_cls; }
         const char *#{n}_error_message(void) { return sx_msg; }
@@ -100,7 +137,11 @@ module SpinelMrbgem
         static inline int sx_try(void (*body)(void *), void *ctx) {
           const char *cls, *msg;
           sx_cls[0] = sx_msg[0] = 0;
-          if (!#{lib.name}_spinel_try(body, ctx, &cls, &msg)) return 0;
+          int d = sp_native_callback_enter();
+          int raised = #{try}(body, ctx, &cls, &msg);
+          sp_native_callback_leave(d);
+          if (!raised) return 0;
+          #{lib.classes.empty? ? '' : 'sx_origin = cls; sx_origin_obj = sp_exc_obj[sp_exc_top];'}
           strncpy(sx_cls, cls ? cls : "", sizeof sx_cls - 1);
           strncpy(sx_msg, msg ? msg : "", sizeof sx_msg - 1);
           return 1;
@@ -108,8 +149,10 @@ module SpinelMrbgem
       C
     end
 
-    #: (String, Entry) -> String
-    def entry(n, e)
+    # The typed entry of +e+. With +copy+, the entry copies each String argument before its body
+    # runs, as the body runs on another thread for a library whose classes proxy.c defines.
+    #: (String, Entry, ?copy: bool) -> String
+    def entry(n, e, copy: false)
       args, ret = types(e)
       f = "#{n}_#{e.func}"
       fields = args.each_with_index.map { |t, i| t.kind == :str ? "const char *s#{i}; size_t n#{i};" : "#{t.c} a#{i};" }
@@ -124,15 +167,28 @@ module SpinelMrbgem
       call = "#{OPTIONAL_RETURNS[ret.spinel][1]}(#{call})" if OPTIONAL_RETURNS.key?(ret.spinel)
       store = case ret.kind
               when :void then "  #{call};\n"
-              when :str then "  c->ret = SP_STR_B(#{call});\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n"
+              when :str
+                "  c->ret = SP_STR_B(#{call});\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n  c->ret = sx_take(c->ret, c->ret_len);\n"
               else "  c->ret = #{call};\n"
               end
-      init = args.each_with_index.map { |t, i| t.kind == :str ? ".s#{i} = s#{i}, .n#{i} = n#{i}" : ".a#{i} = a#{i}" }
+      strs = copy ? args.each_index.select { args[_1].kind == :str } : []
+      init = args.each_with_index.map do |t, i|
+        next ".a#{i} = a#{i}" unless t.kind == :str
+        strs.include?(i) ? ".s#{i} = d#{i}, .n#{i} = n#{i}" : ".s#{i} = s#{i}, .n#{i} = n#{i}"
+      end
       give = case ret.kind
              when :void then ""
-             when :str then "  *ret = c.ret; *ret_len = c.ret_len;\n"
+             when :str then "  *ret = sx_keep_str(c.ret, c.ret_len); *ret_len = c.ret_len;\n  free((char *)c.ret);\n"
              else "  *ret = c.ret;\n"
              end
+      dups = strs.map { "  char *d#{_1} = sx_dup(s#{_1}, n#{_1});\n" }.join
+      try = if strs.empty? && ret.kind != :str
+              "  if (sx_try(#{f}_body, &c)) return 1;\n"
+            else
+              frees = strs.map { "  free(d#{_1});\n" }.join
+              fail = ret.kind == :str ? "{ free((char *)c.ret); return 1; }" : "return 1;"
+              "  int raised = sx_try(#{f}_body, &c);\n#{frees}  if (raised) #{fail}\n"
+            end
       <<~C
         typedef struct { #{fields.join(' ')} } #{f}_ctx;
         static void #{f}_body(void *p) {
@@ -140,9 +196,8 @@ module SpinelMrbgem
           SP_GC_SAVE();
         #{locals.join}#{store}}
         int #{f}(#{params(e)}) {
-          #{f}_ctx c = { #{init.empty? ? '0' : init.join(', ')} };
-          if (sx_try(#{f}_body, &c)) return 1;
-        #{give}  return 0;
+        #{dups}  #{f}_ctx c = { #{init.empty? ? '0' : init.join(', ')} };
+        #{try}#{give}  return 0;
         }
       C
     end

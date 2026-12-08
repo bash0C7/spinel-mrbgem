@@ -42,17 +42,32 @@ module SpinelMrbgem
 
       GET = { float: ["f", "mrb_float"], bool: ["b", "mrb_bool"] }.freeze
 
+      # binding.c's mruby half. With +lib.classes+, a raise reaches the VM through proxy.c, which gives
+      # back the exception a block raised.
       #: (Library) -> String
       def render(lib)
         n = lib.name
+        raise_body = if lib.classes.empty?
+                       <<~C
+                         const char *cls = #{n}_error_class();
+                         struct RClass *k = cls[0] && mrb_class_defined(mrb, cls) ? mrb_class_get(mrb, cls) : E_RUNTIME_ERROR;
+                         mrb_raise(mrb, k, #{n}_error_message());
+                       C
+                     else
+                       "mrb_exc_raise(mrb, sx_proxy_exception(mrb, #{n}_error_origin(), #{n}_error_message(), #{n}_error_object()));\n"
+                     end
+        proxy = if lib.classes.empty?
+                  ""
+                else
+                  "mrb_value sx_proxy_exception(mrb_state *mrb, const char *cls, const char *msg, void *obj);\n" \
+                    "const char *#{n}_error_origin(void);\nvoid *#{n}_error_object(void);\n"
+                end
         <<~C
           #include <mruby.h>
           #include <mruby/string.h>
-
+          #{proxy}
           static mrb_value sx_raise(mrb_state *mrb) {
-            const char *cls = #{n}_error_class();
-            struct RClass *k = cls[0] && mrb_class_defined(mrb, cls) ? mrb_class_get(mrb, cls) : E_RUNTIME_ERROR;
-            mrb_raise(mrb, k, #{n}_error_message());
+            #{raise_body.gsub("\n", "\n  ").rstrip}
             return mrb_nil_value();
           }
           static inline intptr_t sx_int(mrb_state *mrb, mrb_value v) {

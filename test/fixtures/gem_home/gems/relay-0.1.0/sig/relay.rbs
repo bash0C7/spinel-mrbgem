@@ -1,0 +1,5 @@
+module Relay
+  def self.go: (String s) -> String
+  def self.label: (String s) -> String
+  def self.poke: (String s) -> String
+end

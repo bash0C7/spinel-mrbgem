@@ -22,6 +22,8 @@ class TestCLI < Test::Unit::TestCase
   class BoxedSpinel
     attr_reader :entries
 
+    def threads?(_kernel, **) = false
+
     def compile(_kernel, entries, **)
       @entries = entries
       Fixtures.library(entries.map { Fixtures.entry(_1.split(".").last, "sp_RbVal", "sp_RbVal", mod: "TinyText") })

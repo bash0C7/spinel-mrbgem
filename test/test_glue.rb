@@ -19,7 +19,7 @@ class TestGlue < Test::Unit::TestCase
   def test_the_source_calls_each_entry_inside_the_try_frame
     c = SpinelMrbgem::Glue.source(lib)
     assert_include c, %(#include "calc_spinel.h")
-    assert_include c, "if (!calc_spinel_try(body, ctx, &cls, &msg)) return 0;"
+    assert_include c, "int d = sp_native_callback_enter();\n  int raised = calc_spinel_try(body, ctx, &cls, &msg);\n  sp_native_callback_leave(d);\n  if (!raised) return 0;"
     assert_include c, "sp_String * a0 = SP_STR_HDL(sp_str_from_bytes(c->s0, c->n0)); SP_GC_ROOT(a0);"
     assert_include c, "c->ret = SP_STR_B(sp_Calc_s_greet(a0));\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;"
     assert_include c, "c->ret = sp_Calc_s_even_p(c->a0);"
