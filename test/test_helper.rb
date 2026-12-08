@@ -43,6 +43,13 @@ module Fixtures
     File.join(dir, "picoruby-tally")
   end
 
+  def relay_spec = Gem::Specification.load(File.join(GEM_HOME, "specifications/relay-0.1.0.gemspec"))
+
+  def relay_gem(dir)
+    SpinelMrbgem::CLI.run(["--gem", "relay", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: spinel), gems: Gems.new([relay_spec]))
+    File.join(dir, "picoruby-relay")
+  end
+
   def which(cmd) = ENV["PATH"].split(File::PATH_SEPARATOR).map { File.join(_1, cmd) }.find { File.executable?(_1) }.to_s
 
   def spinel = ENV.fetch("SPINEL") { which("spinel") }

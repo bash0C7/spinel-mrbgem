@@ -71,6 +71,86 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     RUBY
   }.freeze
 
+  RELAY_PROGRAM = <<~RUBY
+    h = Relay::Hub.new
+    h.on(:dbl) { |x| x * 2 }
+    h.on(:inc) { |x| x + 1 }
+    h.on(:now) { |x| "now \#{x}" }
+    h.on(:bad) { |x| raise ArgumentError, "bad \#{x}" }
+    p h.fire(:dbl, 21), h.fire_all(:inc, [1, 2, 3]), h.now(:now, 5)
+    begin
+      h.fire(:bad, 1)
+    rescue ArgumentError => e
+      p [e.class, e.message]
+    end
+    begin
+      h.fire_all(:bad, [1, 2, 3])
+    rescue ArgumentError => e
+      p e.message
+    end
+    p h.guard(:bad, 2)
+    h.on(:outer) { |x| h.fire(:dbl, x) + 1 }
+    p h.fire(:outer, 5), h.tid == h.tid
+    pr = Proc.new { |x| x * 3 }
+    h.on(:a, &pr)
+    h.on(:b, &pr)
+    h.on(:a) { |x| x }
+    pr = nil
+    n = 0
+    2000.times { |i| n += h.twice(i) { |x| x + 1 } }
+    GC.start
+    p n, h.fire(:dbl, 4), h.now(:b, 7)
+    class MyErr < ArgumentError; end
+    h.on(:my) { |x| raise MyErr, "my \#{x}" }
+    begin
+      h.fire_all(:my, (1..70).to_a)
+    rescue ArgumentError => e
+      p [e.class, e.message]
+    end
+    p h.guard(:my, 2)
+    h.start(:my, 3)
+    begin
+      h.join
+    rescue ArgumentError => e
+      p [e.class, e.message]
+    end
+    begin
+      p h.spawn_yield(1) { |x| break x * 5 }
+    rescue LocalJumpError => e
+      p e.class
+    end
+    p h.twice(1) { |x| break x * 7 }
+    Relay.on_go { |x| sleep 0.4; Relay.label("inner" * 40).size }
+    p Relay.go("a")
+    Relay.on_poke { |x| raise MyErr, "my \#{x}" }
+    begin
+      Relay.poke("4")
+    rescue ArgumentError => e
+      p [e.class, e.message]
+    end
+  RUBY
+
+  RELAY_EXPECTED = <<~OUT
+    42
+    [2, 3, 4]
+    "now 5"
+    [ArgumentError, "bad 1"]
+    "bad 1"
+    "rescued bad 2"
+    11
+    true
+    2003000
+    8
+    21
+    [MyErr, "my 1"]
+    "rescued my 2"
+    [MyErr, "my 3"]
+    LocalJumpError
+    7
+    "go-a"
+    [MyErr, "my 4"]
+  OUT
+
   VMS = {
     mruby: ["picoruby", <<~RB],
       conf.cc.defines << "MRB_INT64"
@@ -114,6 +194,15 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
         File.join(dir, "picoruby-native")
       end
     end
+  end
+
+  def test_a_gem_keeps_mruby_blocks_and_calls_them_from_its_threads
+    run_gem(:mruby, *VMS[:mruby], "relay", RELAY_PROGRAM, expected: RELAY_EXPECTED) { |dir| Fixtures.relay_gem(dir) }
+  end
+
+  def test_the_relay_program_answers_as_in_cruby
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(Fixtures::GEM_HOME, "gems/relay-0.1.0/lib"), "-rrelay", "-e", RELAY_PROGRAM)
+    assert_equal [true, RELAY_EXPECTED], [status.success?, out]
   end
 
   def test_a_second_spinel_mrbgem_gem_stops_the_build_by_name

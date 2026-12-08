@@ -23,7 +23,8 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
      `Mrbgem::RUNTIME` (`lib/spinel_mrbgem/mrbgem.rb`).
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
      `SP_GC_ROOT`, `SP_STR_HDL`, `SP_STR_B`, `sp_str_from_bytes`, `sp_str_byte_len`,
-     `sp_oint_arg_of`, `sp_ofloat_arg`, `<name>_spinel_try`) with the clone's `lib/spinel_rt.h`.
+     `sp_oint_arg_of`, `sp_ofloat_arg`, `sp_native_enter`, `sp_native_callback_enter`,
+     `sp_native_callback_leave`, `<name>_spinel_try`) with the clone's `lib/spinel_rt.h` and `lib/sp_sched.h`.
    - **The class proxies fail to compile, or a call through them answers differently**: find the spinel
      functions and macros `lib/spinel_mrbgem/proxy.rb` calls with
      `grep -oE '\b(sp|SP)_[A-Za-z_0-9]+' lib/spinel_mrbgem/proxy.rb | sort -u`. Compare them with where
