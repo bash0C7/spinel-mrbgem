@@ -22,6 +22,7 @@ spinel-mrbgem uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit
 | Speed up code on the mruby/c VM | spinel-mrbgem |
 | Call a kernel from C | spinel-mrbgem (typed entries) |
 | Run a rubygem's classes and methods natively | spinel-mrbgem (`--gem`) |
+| Run a rubygem that spinel refuses on the host build | spinel-mrbgem (`--gem --dynamic`) |
 | Run a kernel on another core | picoruby-multicore (`spec.kernel`) |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
 
@@ -172,6 +173,50 @@ reaches the gem's classes, the gem's files that spinel loads in `load_path/<i>/`
 each require path of the gem and its dependencies), and the signatures in `sig/`. The build generates
 `src/proxy.c`, which defines the VM's classes.
 
+### A rubygem that spinel refuses
+
+```sh
+SPINEL=/path/to/spinel ruby spinel-mrbgem.rb --gem rubicure --dynamic -d build
+```
+
+`--gem NAME --dynamic` takes a gem whose code spinel refuses (`autoload`, `method_missing`,
+`define_method`, ...). The gem runs unmodified under Fluxpinel, spinel's interpreter, which the gem
+links into the PicoRuby host binary. The VM gets the same classes and modules as `--gem NAME`, and a
+program uses them in the same way:
+
+```ruby
+Rubicure::Girl.sleep_sec = 0
+p Cure.peace.name
+```
+
+- **Requirements**: `SPINEL` names a spinel checkout whose `fluxpinel` has embed mode
+  (`fluxpinel/src/fluxpinel_embed.h`) and is built (`make -C fluxpinel`). The PicoRuby build is a host
+  build (POSIX), and the gem runs `make host-lib` in that `fluxpinel` when it is built.
+- **Classes**: the VM's classes are those of `--gem NAME`. Each defines the public instance and singleton
+  methods that CRuby has after it requires the gem, less the ones `Object`, `Kernel` and `BasicObject`
+  own, so a method that `require` defines with `define_method` is among them. A call to any other method,
+  and `respond_to?` of it, goes to the gem's own `method_missing` and `respond_to_missing?`.
+- **Values**: as for `--gem NAME`; an object is converted by its class's name first, so an object of a
+  gem's class derived from `Hash` or `Array` crosses as that object.
+- **Blocks**: on mruby, a block runs on the VM's thread; one that a thread of the gem calls raises
+  `ThreadError`. On mruby/c, a call with a block raises `NotImplementedError`, and `method_missing` works
+  but `respond_to?` does not ask `respond_to_missing?`.
+- **Output**: Fluxpinel's `$stdout` is flushed when a call into the gem returns and before a block runs, so
+  the output of the gem and of the VM stay in order.
+- **No typed entries**: `Module.method` arguments and `--rbs` are refused.
+- **PicoRuby build**: `conf.picoruby(alloc_estalloc: false)` and `conf.femtoruby(alloc_libc: false)`, so the
+  VM leaves libc's allocation to Fluxpinel. Values cross as the VM's own classes, so a program that calls
+  `Array#count` on a result needs `mruby-enum-ext` in the build.
+- **One `--dynamic` gem**: a build links one `--dynamic` gem.
+
+The gem's `kernel/load_path/<i>/` holds the whole directory of the gem and of each of its dependencies,
+except a dependency of which spinel has a package (`packages/<name>`). The binary reads those directories,
+and spinel's `packages/`, from where they are when the gem is built. `dynamic.json` holds the feature, the
+require paths, the classes and their methods. The build writes `gen/<name>_kernel.rb`, the bridge class
+through which the VM reaches the gem's objects, builds it with Fluxpinel into `gen/host/embed.o`, and
+generates `src/proxy.c` and `src/binding.c`. The gem's init starts Fluxpinel with
+`--disable=frozen-string-literal` and a `-I` for each require path, and the gem's end ends it.
+
 ### The gem
 
 ```
@@ -310,6 +355,7 @@ The integration tests run when their tools are present:
 | `test_call_integration.rb` | spinel, `cc` |
 | `test_newlib_integration.rb` | spinel, `arm-none-eabi-gcc`; the board run also `qemu-arm` |
 | `test_picoruby_integration.rb` | spinel, `cc`, a PicoRuby checkout in `PICORUBY_ROOT` |
+| `test_dynamic_integration.rb` | `FLUXPINEL_SPINEL` (a built spinel whose `fluxpinel` has `src/fluxpinel_embed.h`), `cc`, `PICORUBY_ROOT` |
 | `test_example_integration.rb` | spinel, `cc`, `PICORUBY_ROOT`; the board build also `arm-none-eabi-gcc` with newlib, and the board run `qemu-arm` |
 
 `qemu-arm` runs on a Linux host only.
