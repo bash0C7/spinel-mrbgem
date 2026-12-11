@@ -232,13 +232,28 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     end
 
     define_method("test_a_kernel_s_c_dependencies_reach_the_#{vm}_build") do
-      run_gem(vm, bin, config, "native", %(print Native.mag(4), " ", Native.mag(-2), " ", Native.b64("hi"), "\n"), expected: "43 -17 aGk=\n") do |dir|
-        system("cc", "-DHW_BOARD=3", "-I#{HW}", "-c", "#{HW}/hw.c", "-o", "#{dir}/hw.o", exception: true)
-        system("ar", "rcs", "#{dir}/libhw.a", "#{dir}/hw.o", exception: true)
-        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
-        File.join(dir, "picoruby-native")
+      run_gem(vm, bin, config, "native", NATIVE_PROGRAM, expected: NATIVE_EXPECTED) { |dir| native_gem(dir) }
+    end
+
+    define_method("test_several_gems_build_into_one_#{vm}_and_each_runs_its_own_runtime") do
+      blocks, out = TALLY_BLOCKS.fetch(vm)
+      program = CALC_PROGRAM + TALLY_PROGRAM + blocks + NATIVE_PROGRAM
+      run_gem(vm, bin, config, %w[calc tally native], program, expected: CALC_EXPECTED + TALLY_EXPECTED + out + NATIVE_EXPECTED) do |dir|
+        [Fixtures.calc_gem(dir), Fixtures.tally_gem(dir), native_gem(dir)]
       end
     end
+  end
+
+  NATIVE_PROGRAM = %(print Native.mag(4), " ", Native.mag(-2), " ", Native.b64("hi"), "\n")
+  NATIVE_EXPECTED = "43 -17 aGk=\n"
+
+  # Writes `picoruby-native` and the `libhw.a` its kernel calls into +dir+, and returns the gem's path.
+  #: (String) -> String
+  def native_gem(dir)
+    system("cc", "-DHW_BOARD=3", "-I#{HW}", "-c", "#{HW}/hw.c", "-o", "#{dir}/hw.o", exception: true)
+    system("ar", "rcs", "#{dir}/libhw.a", "#{dir}/hw.o", exception: true)
+    SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
+    File.join(dir, "picoruby-native")
   end
 
   def test_a_gem_keeps_mruby_blocks_and_calls_them_from_its_threads
@@ -250,54 +265,31 @@ class TestPicoRubyIntegration < Test::Unit::TestCase
     assert_equal [true, RELAY_EXPECTED], [status.success?, out]
   end
 
-  def test_a_second_spinel_mrbgem_gem_stops_the_build_by_name
-    omit("spinel and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || !File.exist?(File.join(ROOT, "Rakefile"))
-    Dir.mktmpdir do |dir|
-      capture_output do
-        Fixtures.calc_gem(dir)
-        SpinelMrbgem::CLI.run([NATIVE, "Native.mag", "Native.b64", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
-      end
-      File.write("#{dir}/build.rb", <<~RB)
-        MRuby::Build.new do |conf|
-          conf.toolchain
-          conf.cc.defines << "PICORB_PLATFORM_POSIX"
-        #{VMS[:mruby][1].gsub(/^/, '  ')}  conf.gem gemdir: "#{dir}/picoruby-calc"
-          conf.gem gemdir: "#{dir}/picoruby-native"
-        end
-      RB
-      out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build" },
-                                    RbConfig.ruby, Gem.bin_path("rake", "rake"), chdir: ROOT)
-      assert_false status.success?
-      assert_include out, "picoruby-calc and picoruby-native are both spinel-mrbgem gems in build host"
-    end
-  end
-
-  # Builds PicoRuby for +vm+ with the gem the block writes into a temporary directory,
-  # then runs +program+ on it (after `require "<name>"` on mruby/c).
-  #: (Symbol, String, String, String, String, ?expected: String) { (String) -> String } -> void
   def test_the_tally_program_answers_as_in_cruby
     program = TALLY_PROGRAM + TALLY_BLOCKS[:mruby][0]
     out, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(Fixtures::TALLY, "lib"), "-rtally", "-e", program)
     assert_equal [true, TALLY_EXPECTED + TALLY_BLOCKS[:mruby][1]], [status.success?, out]
   end
 
-  def run_gem(vm, bin, config, name, program, expected: CALC_EXPECTED)
+  # Builds PicoRuby for +vm+ with the gems the block writes into a temporary directory,
+  # then runs +program+ on it (after a `require` of each of +names+ on mruby/c).
+  #: (Symbol, String, String, String | Array[String], String, ?expected: String) { (String) -> (String | Array[String]) } -> void
+  def run_gem(vm, bin, config, names, program, expected: CALC_EXPECTED)
     omit("spinel, cc and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty? || !File.exist?(File.join(ROOT, "Rakefile"))
     Dir.mktmpdir do |dir|
-      gem = nil
-      capture_output { gem = yield(dir) }
+      gems = nil
+      capture_output { gems = Array(yield(dir)) }
       File.write("#{dir}/build.rb", <<~RB)
         MRuby::Build.new do |conf|
           conf.toolchain
           conf.cc.defines << "PICORB_PLATFORM_POSIX"
         #{config.gsub(/^/, '  ')}  conf.linker.library_paths << #{dir.inspect}
-          conf.gem gemdir: #{gem.inspect}
-        end
+        #{gems.map { "  conf.gem gemdir: #{_1.inspect}\n" }.join}end
       RB
       out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build" },
                                     RbConfig.ruby, Gem.bin_path("rake", "rake"), "-j8", chdir: ROOT)
       assert status.success?, out.lines.last(30).join
-      File.write("#{dir}/prog.rb", (vm == :mrubyc ? %(require "#{name}"\n) : "") + program)
+      File.write("#{dir}/prog.rb", (vm == :mrubyc ? Array(names).map { %(require "#{_1}"\n) }.join : "") + program)
       out, = Open3.capture2e("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
       assert_equal expected, out
     end

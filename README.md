@@ -42,8 +42,9 @@ time you have measured and found too slow.
 ruby spinel-mrbgem.rb kernel.rb Calc.add Calc.greet -o calc -d build
 ```
 
-- **Arguments**: the kernel file, then each exported method as `Module.method`.
-- **`-o NAME`**: the gem name (`picoruby-NAME`) and the C prefix. The default is the kernel's basename.
+- **Arguments**: the kernel files, then each exported method as `Module.method`. Several kernel files
+  compile as one program, each loaded by its file name, so their file names differ.
+- **`-o NAME`**: the gem name (`picoruby-NAME`) and the C prefix. The default is the first kernel's basename.
 - **`-d DIR`**: the output directory. The default is `.`.
 - **`--rbs DIR`**: a directory of RBS signatures for the kernel's methods. Repeat it for more directories.
 - **`--license ID`**: `spec.license`. The default is `MIT`.
@@ -204,8 +205,10 @@ conf.gem gemdir: "/path/to/build/picoruby-calc"
 On mruby, `Calc.add(2, 3)` works as soon as the VM starts. On mruby/c, call
 `require "calc"` first; this needs `picoruby-require`.
 
-A build links one spinel-mrbgem gem. Put all of a build's kernels into one kernel file (a top file can
-`require_relative` the others). A second spinel-mrbgem gem stops the build with both gem names.
+The build links the gem's objects into one object, `build/<target>/mrbgems/picoruby-calc/calc_sealed.o`,
+whose only global symbols are the VM's init of the gem and the C contract below. Each gem so holds its own
+copy of spinel's runtime, and a build links several spinel-mrbgem gems. Each copy adds the runtime's size
+to the image; kernels that ship together share one copy when they are one gem's kernel files.
 
 `examples/accumulator` is a kernel with state, a PicoRuby program (`prog.rb`) and a C program
 (`main.c`) that calls the kernel through its typed entries. `test_example_integration.rb` builds
@@ -236,7 +239,7 @@ int calc_Calc_greet(const char *s0, size_t n0, const char **ret, size_t *ret_len
 - **Names**: the C name is `<name>_<Module>_<method>`. A trailing `?` becomes `_p`.
 - **Typed entries**: return `0` on success and `1` when the kernel raised. They write the result
   through `ret`. A returned string stays valid until the next call into the library.
-- **One caller at a time**: the VM and C code call one copy of the kernel and spinel's runtime,
+- **One caller at a time**: the VM and C code call the gem's one copy of its kernel and spinel's runtime,
   which holds its heap, GC and exception state once.
 
 ## The Ruby API

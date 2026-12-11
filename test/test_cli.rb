@@ -4,8 +4,38 @@ class TestCLI < Test::Unit::TestCase
   def parse(*argv) = SpinelMrbgem::CLI.parse(argv)
 
   def test_defaults
-    assert_equal({ kernel: "k/calc.rb", gem: nil, entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: nil, rbs: [] },
+    assert_equal({ kernels: ["k/calc.rb"], gem: nil, entries: ["Calc.add", "Calc.even?"], name: "calc", out_dir: ".", license: nil, rbs: [] },
                  parse("k/calc.rb", "Calc.add", "Calc.even?"))
+  end
+
+  def test_several_kernels_name_the_gem_after_the_first
+    opts = parse("k/calc.rb", "lib/tick.rb", "Calc.add", "Tick.run")
+    assert_equal [["k/calc.rb", "lib/tick.rb"], ["Calc.add", "Tick.run"], "calc"], opts.values_at(:kernels, :entries, :name)
+  end
+
+  def test_rejects_kernels_that_share_a_file_name
+    error = assert_raise(SpinelMrbgem::Error) { parse("a/calc.rb", "b/calc.rb", "Calc.add") }
+    assert_equal "kernels share a file name, which a require cannot tell apart: calc.rb", error.message
+  end
+
+  class StopSpinel
+    attr_reader :kernel, :source, :includes
+
+    def compile(kernel, _entries, includes: [], **)
+      @kernel, @source, @includes = kernel, File.read(kernel), includes
+      raise SpinelMrbgem::Error, "stop"
+    end
+  end
+
+  def test_several_kernels_compile_as_one_program_that_requires_each
+    spinel = StopSpinel.new
+    Dir.mktmpdir do |dir|
+      a = File.join(dir, "k", "calc.rb")
+      b = File.join(dir, "lib", "tick.rb")
+      assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::CLI.run([a, b, "Calc.add", "Tick.run"], spinel:) }
+      assert_equal ["spinel_mrbgem_kernels.rb", %(require "calc"\nrequire "tick"\n), [File.join(dir, "k"), File.join(dir, "lib")]],
+                   [File.basename(spinel.kernel), spinel.source, spinel.includes]
+    end
   end
 
   def test_flags
@@ -14,7 +44,7 @@ class TestCLI < Test::Unit::TestCase
   end
 
   def test_a_rubygem_takes_no_kernel_and_entries_are_optional
-    assert_equal({ kernel: nil, gem: "tiny-text", entries: [], name: "tiny_text", out_dir: ".", license: nil, rbs: [] }, parse("--gem", "tiny-text"))
+    assert_equal({ kernels: [], gem: "tiny-text", entries: [], name: "tiny_text", out_dir: ".", license: nil, rbs: [] }, parse("--gem", "tiny-text"))
     assert_equal ["TinyText.shout"], parse("--gem", "tiny-text", "TinyText.shout")[:entries]
     assert_equal "entries must be Module.method: k.rb", assert_raise(SpinelMrbgem::Error) { parse("--gem", "tiny-text", "k.rb") }.message
   end

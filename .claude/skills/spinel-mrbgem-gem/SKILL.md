@@ -25,7 +25,6 @@ Leave the gem's files unmodified throughout.
      parameter takes an Integer only (README "Errors").
    - A call takes more than `Proxy::MAXARGS` arguments (`ArgumentError`).
    - A call passes a block on mruby/c (README "Blocks").
-   - The project's build has a spinel-mrbgem gem already, or needs a second one.
 
 ## 2. Generate
 

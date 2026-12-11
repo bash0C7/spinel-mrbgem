@@ -2,17 +2,18 @@ require "fileutils"
 require "tmpdir"
 
 module SpinelMrbgem
-  # `spinel-mrbgem (<kernel.rb> <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]`
+  # `spinel-mrbgem (<kernel.rb>... <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]`
   module CLI
     module_function
 
-    USAGE = "usage: spinel-mrbgem (<kernel.rb> <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
+    USAGE = "usage: spinel-mrbgem (<kernel.rb>... <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
 
-    # Writes the gem +argv+ describes. With --gem, the VM gets a class or module for each of the gem's
-    # (Rubygem#classes), and with no entries the typed entries are the gem's module methods
-    # (Rubygem#entries) less those spinel refuses for changing an argument and those whose types
-    # cross no contract. The license is --license's, else the rubygem's, else MIT. +gems+ finds an
-    # installed gem's Gem::Specification by name.
+    # Writes the gem +argv+ describes. Several kernels compile as one program: a kernel that requires
+    # each of them by its basename, with each kernel's directory as an include. With --gem, the VM gets
+    # a class or module for each of the gem's (Rubygem#classes), and with no entries the typed entries
+    # are the gem's module methods (Rubygem#entries) less those spinel refuses for changing an argument
+    # and those whose types cross no contract. The license is --license's, else the rubygem's, else
+    # MIT. +gems+ finds an installed gem's Gem::Specification by name.
     #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
     def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
@@ -20,8 +21,18 @@ module SpinelMrbgem
         tmp = File.realpath(tmp)
         gem = opts[:gem] && rubygem(gems, opts[:gem])
         classes = gem ? gem.classes : []
-        kernel = opts[:kernel] || File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, kernel_source(gem, classes)) }
-        includes = gem ? gem.includes : []
+        kernels = opts[:kernels]
+        kernel = if gem
+                   File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, kernel_source(gem, classes)) }
+                 elsif kernels.one?
+                   kernels.first
+                 else
+                   File.join(tmp, "spinel_mrbgem_kernels.rb").tap { |top| File.write(top, kernels.map { %(require "#{File.basename(_1, ".rb")}"\n) }.join) }
+                 end
+        includes = if gem then gem.includes
+                   elsif kernels.one? then []
+                   else kernels.map { File.dirname(File.expand_path(_1)) }.uniq
+                   end
         rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
         if !classes.empty? && spinel.threads?(kernel, name: opts[:name], classes:, includes:, rbs:)
           File.write(kernel, kernel_source(gem, classes, threads: true))
@@ -40,7 +51,7 @@ module SpinelMrbgem
       0
     end
 
-    #: (Array[String]) -> { kernel: String?, gem: String?, entries: Array[String], name: String, out_dir: String, license: String?, rbs: Array[String] }
+    #: (Array[String]) -> { kernels: Array[String], gem: String?, entries: Array[String], name: String, out_dir: String, license: String?, rbs: Array[String] }
     def parse(argv)
       flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license, "--gem" => :gem, "--rbs" => :rbs }
       opts = { gem: nil, out_dir: ".", license: nil, rbs: [] }
@@ -52,15 +63,18 @@ module SpinelMrbgem
         value = args.shift or raise Error, "#{arg} needs a value\n#{USAGE}"
         flags[arg] == :rbs ? opts[:rbs] << value : opts[flags[arg]] = value
       end
-      kernel, *entries = opts[:gem] ? [nil, *words] : words
-      raise Error, USAGE if !opts[:gem] && (kernel.nil? || entries.empty?)
+      kernels = opts[:gem] ? [] : words.take_while { _1.end_with?(".rb") }
+      entries = words.drop(kernels.length)
+      raise Error, USAGE if !opts[:gem] && (kernels.empty? || entries.empty?)
       bad = entries.grep_v(/\A[A-Z]\w*\.\w+[?!]?\z/)
       raise Error, "entries must be Module.method: #{bad.join(', ')}" unless bad.empty?
       twice = entries.tally.select { |_, n| n > 1 }.keys
       raise Error, "entries listed more than once: #{twice.join(', ')}" unless twice.empty?
-      opts[:name] ||= opts[:gem] ? opts[:gem].tr("-", "_") : File.basename(kernel, ".rb")
+      same = kernels.map { File.basename(_1) }.tally.select { |_, n| n > 1 }.keys
+      raise Error, "kernels share a file name, which a require cannot tell apart: #{same.join(', ')}" unless same.empty?
+      opts[:name] ||= opts[:gem] ? opts[:gem].tr("-", "_") : File.basename(kernels.first, ".rb")
       raise Error, "#{opts[:name]} must be a C identifier" unless opts[:name].match?(/\A[A-Za-z_]\w*\z/)
-      opts.merge(kernel:, entries:)
+      opts.merge(kernels:, entries:)
     end
 
     #: (untyped, String) -> Rubygem
