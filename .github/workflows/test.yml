@@ -107,7 +107,7 @@ jobs:
         run: |
           export SPINEL="$HOME/spinel/spinel"
           bundle exec rake test 2>&1 | tee "$RUNNER_TEMP/test.log"
-          if grep -q '^Omission' "$RUNNER_TEMP/test.log"; then
+          if ! grep -q ', 0 omissions,' "$RUNNER_TEMP/test.log"; then
             echo "::error::a test was omitted; every tool it needs is installed here"
             exit 1
           fi
