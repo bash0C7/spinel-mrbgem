@@ -14,6 +14,24 @@ repository. Generating with `--gem`, building PicoRuby and comparing with CRuby 
 
 Leave the library's files unmodified throughout.
 
+## What a program decides and what you decide
+
+The mrbgem itself comes from programs. `--gem` reads the gem's require paths, `sig/` and dependencies
+from RubyGems, requires the gem under CRuby to list the classes and module methods its own files
+define, writes the kernel (the `require` and the bridge class) from that list, and has spinel compile
+it; spinel's type inference is part of its compiler. The PicoRuby build runs spinel again for its C
+compiler. The same library and dependency versions, CRuby, spinel commit and spinel-mrbgem commit
+give the same gem tree.
+
+Your decisions are the steps around it, and each one has a check that does not rest on your judgment:
+
+| Step | Your decision | What checks it |
+|---|---|---|
+| 1 | the library, its version, and what `prog.rb` calls | CRuby writes `prog.out` |
+| 2 | whether a refusal is a property of the library's code | the construct and file spinel names |
+| 3 | which core gems the build adds, and whether a difference is one README states | `diff` with `prog.out` |
+| 4 | the license copies, the `Rakefile`, the README and the `LICENSE` of the repository | `rake test` in a fresh clone |
+
 ## 1. Pin the library and the expected output
 
 1. Write `WORK/Gemfile` with `LIB` at one version, and install it with
