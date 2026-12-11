@@ -62,3 +62,4 @@ kernelのplain C契約（型付きentry）も同じgemに入る。別のtoolは`
   - `spinel.pin`を動かす: `spinel-tracking`
   - PicoRuby projectでkernelをspinelで速くする: `spinel-mrbgem-aot`
   - PicoRuby projectでinstalled rubygemのclassを動かす: `spinel-mrbgem-gem`
+  - 既存のrubygemや標準ライブラリがPicoRubyで動くかを確かめ、mrbgem repoへ切り出す: `spinel-mrbgem-port`
