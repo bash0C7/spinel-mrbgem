@@ -14,7 +14,8 @@ jobs:
     timeout-minutes: 60
     env:
       PICORUBY_REF: e52681800130b8270f1e821b907454860568a011
-      APT_KEY: apt-arm-qemu-1
+      FLUXPINEL_SPINEL_REF: ca3151beaa3faf5c65dbd53271eccdf58eff65d9
+      APT_KEY: apt-arm-qemu-ffi-1
     steps:
       - uses: actions/checkout@v6
 
@@ -39,7 +40,7 @@ jobs:
           mkdir -p "$HOME/apt-archives/partial"
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 -o Dir::Cache::archives="$HOME/apt-archives" install -y \
-            gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-user
+            gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-user libffi-dev
           sudo chown -R "$USER" "$HOME/apt-archives"
 
       - name: Save apt archives
@@ -77,6 +78,34 @@ jobs:
           path: ~/spinel
           key: spinel-${{ runner.os }}-${{ steps.pin.outputs.spinel }}
 
+      - name: Restore the spinel with Fluxpinel's embed mode
+        id: fluxpinel
+        uses: actions/cache/restore@v6
+        with:
+          path: fluxpinel-spinel
+          key: fluxpinel-spinel-${{ runner.os }}-${{ env.FLUXPINEL_SPINEL_REF }}
+
+      - name: Build the spinel with Fluxpinel's embed mode
+        if: steps.fluxpinel.outputs.cache-hit != 'true'
+        run: |
+          git init -q fluxpinel-spinel
+          git -C fluxpinel-spinel fetch -q --depth 1 https://github.com/bash0C7/spinel "$FLUXPINEL_SPINEL_REF"
+          git -C fluxpinel-spinel checkout -q FETCH_HEAD
+          make -C fluxpinel-spinel deps
+          make -C fluxpinel-spinel -j"$(getconf _NPROCESSORS_ONLN)"
+          make -C fluxpinel-spinel/fluxpinel
+
+      - name: Save the spinel with Fluxpinel's embed mode
+        if: steps.fluxpinel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: fluxpinel-spinel
+          key: fluxpinel-spinel-${{ runner.os }}-${{ env.FLUXPINEL_SPINEL_REF }}
+
+      - name: Install the gems of examples/rubicure
+        working-directory: examples/rubicure
+        run: GEM_HOME="$PWD/gem_home" GEM_PATH="$PWD/gem_home" BUNDLE_GEMFILE="$PWD/Gemfile" bundle install
+
       - name: Restore PicoRuby
         id: picoruby
         uses: actions/cache/restore@v6
@@ -104,6 +133,7 @@ jobs:
         shell: bash
         env:
           PICORUBY_ROOT: ${{ github.workspace }}/picoruby
+          FLUXPINEL_SPINEL: ${{ github.workspace }}/fluxpinel-spinel/bin/spinel
         run: |
           export SPINEL="$HOME/spinel/spinel"
           bundle exec rake test 2>&1 | tee "$RUNNER_TEMP/test.log"

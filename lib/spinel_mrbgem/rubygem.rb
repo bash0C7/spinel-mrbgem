@@ -21,7 +21,7 @@ module SpinelMrbgem
       end
     RUBY
 
-    CLASSES = <<~'RUBY'.freeze
+    WALK = <<~'RUBY'.freeze
       feature, *roots = ARGV
       own = ->(loc) { loc && File.file?(loc[0]) && roots.any? { File.realpath(loc[0]).start_with?("#{_1}/") } }
       before = Object.constants
@@ -39,10 +39,27 @@ module SpinelMrbgem
         value = Object.const_get(c)
         walk.(value) if value.is_a?(Module) && own.(Object.const_source_location(c))
       end
+    RUBY
+
+    CLASSES = (WALK + <<~'RUBY').freeze
       found.each_key do |mod|
         kind = !mod.is_a?(Class) ? "module" : mod <= Exception ? "exception" : "class"
         sup = mod.is_a?(Class) && (found.key?(mod.superclass) || kind == "exception") ? mod.superclass.name : "-"
         puts [mod.name, kind, sup].join(" ")
+      end
+    RUBY
+
+    MEMBERS = (WALK + <<~'RUBY').freeze
+      plain = %r{\A[A-Za-z_]\w*[?!=]?\z|\A(?:\[\]=?|<=>|===?|=~|!=|!~|<<|>>|<=|>=|\*\*|[-+*/%<>!~^&|]|[+-]@)\z}
+      universal = [Object, Kernel, BasicObject]
+      left = %i[method_missing respond_to_missing? initialize initialize_copy new allocate]
+      found.each_key do |mod|
+        next if mod.is_a?(Class) && mod <= Exception
+        inst = mod.is_a?(Class) ? mod.public_instance_methods(true).reject { universal.include?(mod.instance_method(_1).owner) } : []
+        sing = mod.singleton_class.public_instance_methods(true).reject { (universal + [Class, Module]).include?(mod.method(_1).owner) }
+        { "i" => inst, "s" => sing }.each do |kind, names|
+          (names - left).sort.each { puts [mod.name, kind, _1].join(" ") if _1.match?(plain) }
+        end
       end
     RUBY
 
@@ -93,6 +110,24 @@ module SpinelMrbgem
       end
       list.each(&place)
       ordered
+    end
+
+    #: () -> Hash[String, Array[Array[String]]]
+    def members
+      table = Hash.new { |h, k| h[k] = [[], []] }
+      ruby(MEMBERS).each do |line|
+        path, kind, name = line.split(" ", 3)
+        table[path][kind == "i" ? 0 : 1] << name
+      end
+      table
+    end
+
+    #: (String) -> Array[[String, Array[String]]]
+    def dynamic_gems(packages)
+      specs.reject { File.directory?(File.join(packages, _1.name)) }.map do |s|
+        root = "#{s.full_gem_path}/"
+        [s.full_gem_path, s.full_require_paths.select { File.directory?(_1) && "#{_1}/".start_with?(root) }.map { _1.delete_prefix(root) }]
+      end
     end
 
     private

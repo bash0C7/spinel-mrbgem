@@ -74,6 +74,22 @@ class TestCLI < Test::Unit::TestCase
     assert_equal "gem nope is not installed", error.message
   end
 
+  def test_dynamic_takes_a_gem_and_no_entries_or_signatures
+    assert_equal true, parse("--gem", "lively", "--dynamic")[:dynamic]
+    assert_match(/\A--dynamic takes --gem NAME and no entries or --rbs\n/, assert_raise(SpinelMrbgem::Error) { parse("--dynamic", "k.rb", "Calc.add") }.message)
+    assert_match(/\A--dynamic takes --gem NAME/, assert_raise(SpinelMrbgem::Error) { parse("--gem", "lively", "Lively.x", "--dynamic") }.message)
+    assert_match(/\A--dynamic takes --gem NAME/, assert_raise(SpinelMrbgem::Error) { parse("--gem", "lively", "--rbs", "sig", "--dynamic") }.message)
+  end
+
+  def test_dynamic_writes_the_gem_and_names_its_classes
+    Dir.mktmpdir do |dir|
+      spinel = Fixtures.spinel_root(File.join(dir, "spinel"))
+      out, = capture_output { SpinelMrbgem::CLI.run(["--gem", "lively", "--dynamic", "-d", dir], spinel:, gems: Fixtures::Gems.new([Fixtures.lively_spec])) }
+      assert_equal "classes: Lively Lively::Error Lively::Greeter\nwrote #{dir}/picoruby-lively\n", out
+      assert File.file?(File.join(dir, "picoruby-lively", "mrbgem.rake"))
+    end
+  end
+
   def test_rejects_missing_entries_and_values
     assert_raise(SpinelMrbgem::Error) { parse("calc.rb") }
     assert_raise(SpinelMrbgem::Error) { parse("calc.rb", "Calc.add", "-o") }

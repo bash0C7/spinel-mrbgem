@@ -1,6 +1,7 @@
 require "test/unit"
 require "tmpdir"
 require "open3"
+require "fileutils"
 require "spinel_mrbgem"
 require "rake"
 
@@ -42,6 +43,25 @@ module Fixtures
     SpinelMrbgem::CLI.run(["--gem", "tally", "-d", dir], spinel: SpinelMrbgem::Spinel.new(bin: spinel), gems: Gems.new([tally_spec]))
     File.join(dir, "picoruby-tally")
   end
+
+LIVELY = File.join(GEM_HOME, "gems/lively-0.1.0")
+
+def lively_spec = Gem::Specification.load(File.join(GEM_HOME, "specifications/lively-0.1.0.gemspec"))
+
+def fluxpinel_spinel = ENV.fetch("FLUXPINEL_SPINEL", "")
+
+def fluxpinel? = !fluxpinel_spinel.empty? && File.file?(File.join(SpinelMrbgem::Spinel.new(bin: fluxpinel_spinel).root, "fluxpinel", "src", "fluxpinel_embed.h"))
+
+def lively_dynamic_gem(dir, spinel: SpinelMrbgem::Spinel.new(bin: fluxpinel_spinel))
+  SpinelMrbgem::CLI.run(["--gem", "lively", "--dynamic", "-d", dir], spinel:, gems: Gems.new([lively_spec]))
+  File.join(dir, "picoruby-lively")
+end
+
+def spinel_root(dir)
+  FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "packages", "logger"), File.join(dir, "fluxpinel", "src")])
+  FileUtils.touch([File.join(dir, "spinel"), File.join(dir, "lib", "spinel_rt.h")])
+  SpinelMrbgem::Spinel.new(bin: File.join(dir, "spinel"))
+end
 
   def relay_spec = Gem::Specification.load(File.join(GEM_HOME, "specifications/relay-0.1.0.gemspec"))
 
