@@ -84,6 +84,8 @@ class TestProxy < Test::Unit::TestCase
     assert_include c, "int raised = calc_spinel_try(sx_body, &c, &cls, &msg);"
     assert_include c, "void sx_proxy_init(mrb_state *mrb) {"
     assert_include c, "void sx_proxy_init(mrbc_vm *vm) {"
+    assert_include c, "#ifdef SP_THREADS\n#define SX_MAIL 1\n#endif"
+    assert_include c, "for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) {"
     assert_include c, %(mrbc_raise(vm, MRBC_CLASS(NotImplementedError), "spinel-mrbgem passes no block on mruby/c");)
   end
 end

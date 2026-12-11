@@ -6,7 +6,7 @@ module SpinelMrbgem
   module CLI
     module_function
 
-    USAGE = "usage: spinel-mrbgem (<kernel.rb>... <Mod.method>... | --gem NAME [<Mod.method>...]) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
+    USAGE = "usage: spinel-mrbgem (<kernel.rb>... <Mod.method>... | --gem NAME [<Mod.method>...] | --gem NAME --dynamic) [-o name] [-d out_dir] [--rbs dir]... [--license id]".freeze
 
     # Writes the gem +argv+ describes. Several kernels compile as one program: a kernel that requires
     # each of them by its basename, with each kernel's directory as an include. With --gem, the VM gets
@@ -17,6 +17,7 @@ module SpinelMrbgem
     #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
     def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
+      return dynamic(opts, spinel, rubygem(gems, opts[:gem])) if opts[:dynamic]
       Dir.mktmpdir do |tmp|
         tmp = File.realpath(tmp)
         gem = opts[:gem] && rubygem(gems, opts[:gem])
@@ -51,13 +52,14 @@ module SpinelMrbgem
       0
     end
 
-    #: (Array[String]) -> { kernels: Array[String], gem: String?, entries: Array[String], name: String, out_dir: String, license: String?, rbs: Array[String] }
+    #: (Array[String]) -> { kernels: Array[String], gem: String?, entries: Array[String], name: String, out_dir: String, license: String?, rbs: Array[String], ?dynamic: bool }
     def parse(argv)
       flags = { "-o" => :name, "-d" => :out_dir, "--license" => :license, "--gem" => :gem, "--rbs" => :rbs }
       opts = { gem: nil, out_dir: ".", license: nil, rbs: [] }
       words = []
       args = argv.dup
       while (arg = args.shift)
+        next opts[:dynamic] = true if arg == "--dynamic"
         raise Error, "unknown option #{arg}\n#{USAGE}" if arg.start_with?("-") && !flags.key?(arg)
         next words << arg unless flags.key?(arg)
         value = args.shift or raise Error, "#{arg} needs a value\n#{USAGE}"
@@ -66,6 +68,7 @@ module SpinelMrbgem
       kernels = opts[:gem] ? [] : words.take_while { _1.end_with?(".rb") }
       entries = words.drop(kernels.length)
       raise Error, USAGE if !opts[:gem] && (kernels.empty? || entries.empty?)
+      raise Error, "--dynamic takes --gem NAME and no entries or --rbs\n#{USAGE}" if opts[:dynamic] && (!opts[:gem] || !entries.empty? || !opts[:rbs].empty?)
       bad = entries.grep_v(/\A[A-Z]\w*\.\w+[?!]?\z/)
       raise Error, "entries must be Module.method: #{bad.join(', ')}" unless bad.empty?
       twice = entries.tally.select { |_, n| n > 1 }.keys
@@ -75,6 +78,16 @@ module SpinelMrbgem
       opts[:name] ||= opts[:gem] ? opts[:gem].tr("-", "_") : File.basename(kernels.first, ".rb")
       raise Error, "#{opts[:name]} must be a C identifier" unless opts[:name].match?(/\A[A-Za-z_]\w*\z/)
       opts.merge(kernels:, entries:)
+    end
+
+    #: (Hash[Symbol, untyped], Spinel, Rubygem) -> Integer
+    def dynamic(opts, spinel, gem)
+      classes = gem.classes
+      raise Error, "#{gem.spec.full_name} defines no class or module in its own files" if classes.empty?
+      puts "classes: #{classes.map(&:path).join(' ')}"
+      dir = Dynamic.write(gem, opts[:name], opts[:out_dir], license: opts[:license] || gem.spec.license || "MIT", spinel:)
+      puts "wrote #{dir}"
+      0
     end
 
     #: (untyped, String) -> Rubygem
