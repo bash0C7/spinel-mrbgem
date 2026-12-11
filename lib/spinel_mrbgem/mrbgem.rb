@@ -6,7 +6,7 @@ module SpinelMrbgem
   module Mrbgem
     module_function
 
-    GEMS = {}
+    PAIRED_MACHINE_FLAGS = %w[-target -arch -isysroot].freeze
 
     RUNTIME = %w[*.c *.h *.inc regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
 
@@ -108,15 +108,15 @@ module SpinelMrbgem
     end
 
     # Runs inside the gem's spec block: compiles the kernel with the build's C compiler, generates the
-    # C into the build directory, and adds the build settings and the objects to +spec+. A compile rule
-    # of +spec+'s compiler builds the objects into obj/, so a changed header or flag rebuilds them.
-    # +includes+ and +rbs+ are as for Spinel#compile, and +classes+ are the `[path, kind, superclass]`
-    # of its +classes+.
+    # C into the build directory, and adds the build settings and the gem's one sealed object to +spec+.
+    # A compile rule of +spec+'s compiler builds the objects into obj/ without common symbols, so a
+    # changed header or flag rebuilds them, and `<name>_sealed` links them into one object whose only
+    # global symbols are #exports. Each gem so holds its own kernel and runtime, and a build links
+    # several gems. +includes+ and +rbs+ are as for Spinel#compile, and +classes+ are the
+    # `[path, kind, superclass]` of its +classes+.
     #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?classes: Array[[String, String, String?]], ?spinel: Spinel) -> void
     def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, classes: [], spinel: Spinel.new)
       build = spec.build
-      other = GEMS[build.name] ||= spec.name
-      raise Error, "#{other} and #{spec.name} are both spinel-mrbgem gems in build #{build.name}; compile every kernel into one gem" if other != spec.name
       classes = classes.map { |path, kind, superclass| Klass.new(path:, kind:, superclass:) }
       lib = spinel.compile(kernel, entries, name:, cc: target_cc(build), includes:, rbs:, classes:)
       gen = File.join(spec.build_dir, "gen")
@@ -124,22 +124,60 @@ module SpinelMrbgem
       generate(lib, gen)
       spec.cc.define_rules(obj, File.join(gen, "src"))
       add_flags(spec.cc, lib, gen)
+      spec.cc.flags << "-fno-common"
       link(spec, lib, spec.objfile(File.join(obj, "newlib", "sp_newlib")))
       spec.export_include_paths << "#{gen}/include"
-      spec.objs.concat(Dir[File.join(gen, "src", "*.c")].sort.map { spec.objfile(File.join(obj, File.basename(_1, ".c"))) })
+      objs = Dir[File.join(gen, "src", "*.c")].sort.map { spec.objfile(File.join(obj, File.basename(_1, ".c"))) }
+      sealed = spec.objfile(File.join(spec.build_dir, "#{lib.name}_sealed"))
+      names = exports(lib, mrubyc: build.cc.defines.flatten.include?("PICORB_VM_MRUBYC"))
+      Rake::FileTask.define_task(sealed => objs) { seal(build, sealed, objs, names) }
+      spec.objs << sealed
+    end
+
+    # The symbols a gem's sealed object keeps global: the VM's init and final of the gem (mruby/c's
+    # init when +mrubyc+), `<name>_init`, the last error's class and message, and the typed entries.
+    #: (Library, mrubyc: bool) -> Array[String]
+    def exports(lib, mrubyc:)
+      n = lib.name
+      vm = mrubyc ? ["mrbc_#{n}_init"] : ["mrb_picoruby_#{n}_gem_init", "mrb_picoruby_#{n}_gem_final"]
+      [*vm, "#{n}_init", "#{n}_error_class", "#{n}_error_message", *lib.entries.map { "#{n}_#{_1.func}" }]
+    end
+
+    # Links +objs+ with +build+'s C compiler and machine flags into the relocatable object +out+, in
+    # which every symbol but +names+ is local: Apple's linker hides the rest through
+    # `-exported_symbols_list`, and elsewhere the compiler's objcopy keeps only +names+ global.
+    #: (untyped, String, Array[String], Array[String]) -> void
+    def seal(build, out, objs, names)
+      *wrapper, cc = build.cc.command.split
+      cc = [*wrapper, cc, *machine_flags(build)]
+      list = "#{out}.exports"
+      if IO.popen([*cc, "-dumpmachine"], &:read).include?("apple")
+        File.write(list, names.map { "_#{_1}\n" }.join)
+        Rake::FileUtilsExt.sh(*cc, "-r", "-nostdlib", "-Wl,-exported_symbols_list,#{list}", "-o", out, *objs)
+      else
+        File.write(list, names.map { "#{_1}\n" }.join)
+        Rake::FileUtilsExt.sh(*cc, "-r", "-nostdlib", "-o", "#{out}.r", *objs)
+        Rake::FileUtilsExt.sh(cc[wrapper.size].sub(/(gcc|clang|cc)(-[\d.]+)?\z/, "objcopy"), "--keep-global-symbols=#{list}", "#{out}.r", out)
+      end
     end
 
     # The build's C compiler with the machine flags of its compiler flags, as spinel's `--cc` takes it,
-    # so spinel sizes Integer for a build such as `-m32`.
+    # so spinel sizes Integer for a build such as `-m32` and compiles for an Apple build's target and SDK.
     #: (untyped) -> String
     def target_cc(build)
       [build.cc.command, *machine_flags(build)].join(" ")
     end
 
-    # The `-m` flags, without `-mllvm`, and the `--target=` flag of +build+'s compiler flags.
+    # The `-m` flags, without `-mllvm`, the `--target=` flag, and each of `-target`, `-arch` and
+    # `-isysroot` with the word after it, of +build+'s compiler flags.
     #: (untyped) -> Array[String]
     def machine_flags(build)
-      build.cc.flags.flatten.flat_map(&:split).grep(/\A(-m(?!llvm\z)|--target=)/)
+      words = build.cc.flags.flatten.flat_map(&:split)
+      words.each_with_index.flat_map do |word, i|
+        next [] if i.positive? && PAIRED_MACHINE_FLAGS.include?(words[i - 1])
+        next [word, words[i + 1]].compact if PAIRED_MACHINE_FLAGS.include?(word)
+        word.match?(/\A(-m(?!llvm\z)|--target=)/) ? [word] : []
+      end
     end
 
     # The defines, include paths and flags that compile the C +generate+ wrote into +gen+ for +lib+.

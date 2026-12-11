@@ -57,7 +57,6 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   def teardown
-    SpinelMrbgem::Mrbgem::GEMS.clear
     Rake::Task.clear
     FileUtils.remove_entry(@tmp)
   end
@@ -216,12 +215,14 @@ class TestMrbgem < Test::Unit::TestCase
     assert File.file?(File.join(gen, "src/calc_glue.c"))
     assert_equal ["SP_INT_OVERFLOW_MODE_RAISE", "BOARD=1"], spec.cc.defines
     assert_equal ["/opt/sdk/include", "#{gen}/src", "#{gen}/include"], spec.cc.include_paths
-    assert_equal ["-ffp-contract=off"], spec.cc.flags
+    assert_equal ["-ffp-contract=off", "-fno-common"], spec.cc.flags
     assert_equal ["-L/opt/sdk/lib"], spec.build.linker.flags
     assert_equal RUBY_PLATFORM.include?("linux") ? %w[m esp_timer crypt] : %w[m esp_timer], spec.build.linker.libraries
     assert_equal ["#{gen}/include"], spec.export_include_paths
     objs = Dir[File.join(gen, "src/*.c")].map { |c| File.join(spec.build_dir, "obj", File.basename(c, ".c")) + ".o" }
-    assert_equal objs.sort, spec.objs.sort
+    sealed = File.join(spec.build_dir, "calc_sealed.o")
+    assert_equal [sealed], spec.objs
+    assert_equal objs.sort, Rake::Task[sealed].prerequisites
     assert_false objs.any? { Rake::Task.task_defined?(_1) }
     assert_equal [[:rules, File.join(spec.build_dir, "obj"), "#{gen}/src"]], spec.cc.runs
   end
@@ -233,6 +234,30 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal "cc -m32 -march=i686 --target=i686-linux-gnu", spinel.compiled.last
   end
 
+  def test_setup_gives_spinel_an_apple_build_s_target_arch_and_sdk
+    ios = build(name: "ios")
+    ios.cc.flags.concat(["-target", "arm64-apple-ios17.0-macabi", "-isysroot", "/sdk", "-arch", "arm64", "-O2", "-mios-simulator-version-min=17.0"])
+    spinel = setup_gem(spec(ios))
+    assert_equal "cc -target arm64-apple-ios17.0-macabi -isysroot /sdk -arch arm64 -mios-simulator-version-min=17.0", spinel.compiled.last
+  end
+
+  def test_a_sealed_gem_keeps_the_vm_s_entry_points_and_the_c_contract_global
+    lib = @lib.with(entries: [Fixtures.entry("add", "sp_int", "sp_int"), Fixtures.entry("half", "sp_int", "sp_int")])
+    assert_equal %w[mrb_picoruby_calc_gem_init mrb_picoruby_calc_gem_final calc_init calc_error_class calc_error_message calc_Calc_add calc_Calc_half],
+                 SpinelMrbgem::Mrbgem.exports(lib, mrubyc: false)
+    assert_equal %w[mrbc_calc_init calc_init calc_error_class calc_error_message calc_Calc_add calc_Calc_half],
+                 SpinelMrbgem::Mrbgem.exports(lib, mrubyc: true)
+  end
+
+  def test_two_gems_in_one_build_each_get_their_own_sealed_object
+    host = build
+    calc = spec(host)
+    setup_gem(calc)
+    other = spec(host, name: "picoruby-other")
+    SpinelMrbgem::Mrbgem.setup(other, kernel: "k/other.rb", entries: %w[Other.add], name: "other", spinel: FakeSpinel.new(@lib.with(name: "other")))
+    assert_equal [[File.join(calc.build_dir, "calc_sealed.o")], [File.join(other.build_dir, "other_sealed.o")]], [calc.objs, other.objs]
+  end
+
   def test_setup_gives_a_newlib_build_the_layer_and_its_stub_archive
     spec = spec(build)
     spec.cc.include_paths << "/own/include"
@@ -240,7 +265,7 @@ class TestMrbgem < Test::Unit::TestCase
     gen = File.join(spec.build_dir, "gen")
     assert_equal ["SP_INT_OVERFLOW_MODE_RAISE", "SP_NO_DIRENT", "BOARD=1"], spec.cc.defines
     assert_equal ["#{gen}/src/newlib", "/own/include", "/opt/sdk/include", "#{gen}/src", "#{gen}/include"], spec.cc.include_paths
-    assert_equal ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h"], spec.cc.flags
+    assert_equal ["-ffp-contract=off", "-include #{gen}/src/newlib/sp_newlib_config.h", "-fno-common"], spec.cc.flags
     stub = File.join(spec.build_dir, "obj/newlib/sp_newlib.o")
     stubs = File.join(spec.build.build_dir, "lib/libspinel_newlib.a")
     assert_equal [stub], Rake::Task[stubs].prerequisites
@@ -271,13 +296,5 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal [stubs], host.products
     assert_equal ["/other/sp_newlib.o"], Rake::Task[stubs].prerequisites
     assert_equal ["-L/opt/sdk/lib"], host.linker.flags
-  end
-
-  def test_setup_stops_a_build_with_two_spinel_mrbgem_gems
-    host = build
-    setup_gem(spec(host))
-    error = assert_raise(SpinelMrbgem::Error) { setup_gem(spec(host, name: "picoruby-native")) }
-    assert_equal "picoruby-calc and picoruby-native are both spinel-mrbgem gems in build host; compile every kernel into one gem", error.message
-    assert_nothing_raised { setup_gem(spec(build(name: "board"), name: "picoruby-native")) }
   end
 end

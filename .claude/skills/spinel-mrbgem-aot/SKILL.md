@@ -43,7 +43,8 @@ end
 The kernel reaches board C functions through spinel's `ffi_func` (with `ffi_lib` / `ffi_cflags`
 for the build). spinel-mrbgem passes those settings into the gem.
 
-A firmware links one spinel-mrbgem gem, so all of its kernels go into this one file.
+Each spinel-mrbgem gem carries its own copy of spinel's runtime. On a board with little flash, give the
+kernels that ship together to one gem: list every kernel file before the entries in step 3.
 
 ## 3. Generate the gem
 
