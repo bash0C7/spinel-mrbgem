@@ -180,19 +180,15 @@ module SpinelMrbgem
         text
       end
       make.("host-lib", "HOST=#{out}", "KERNEL=#{kernel}", "KERNEL_ENTRIES=#{Proxy::BRIDGE}.it")
-      show = File.join(out, "show.mk")
-      File.write(show, "show-cflags:\n\t@echo '$(HOST_CFLAGS)'\n")
-      cflags = Shellwords.split(make.("-f", "Makefile", "-f", show, "show-cflags").lines.last)
-      kernel_defines = File.readlines(File.join(out, "kernel_defines.h")).filter_map { _1[/\A#define (\w+)(?: (\S+))?/] && [$1, $2] }
-      defines = cflags.grep(/\A-DSP_/).map { _1.delete_prefix("-D") } +
-                kernel_defines.reject { |n, _| n == "SPINEL_EXT_KERNEL" }.map { |n, v| v ? "#{n}=#{v}" : n }
+      cflags = Shellwords.split(File.read(File.join(out, "embed.cflags")))
       tokens = Shellwords.split(File.read(File.join(out, "embed.flags")))
       objects, rest = tokens.reject { _1.start_with?("-Wl,-u,") }.partition { _1.end_with?(".o") }
       prism, rest = rest.partition { File.basename(_1) == "libprism.a" }
       object = isolate(File.join(out, "embed.o"), prism.first, File.join(out, "embed_prism.o"))
       keep = tokens.filter_map { _1[/\A-Wl,-u,(.+)\z/, 1] } + objects.flat_map { symbols(_1) }
       keep = keep.map { _1.sub(/\A_(?=sp_)/, "") }.uniq
-      Host.new(objects: [object, *objects], keep:, link: rest, defines:, includes: [out, File.join(spinel.root, "lib")])
+      Host.new(objects: [object, *objects], keep:, link: rest, defines: cflags.grep(/\A-D/).map { _1.delete_prefix("-D") },
+               includes: cflags.grep(/\A-I/).map { _1.delete_prefix("-I") })
     end
 
     #: (String) -> Array[String]
