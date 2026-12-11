@@ -34,3 +34,29 @@ class TestRubygem < Test::Unit::TestCase
     assert_include error.message, "has none of tiny-word.rb, tiny/word.rb in "
   end
 end
+
+class TestRubygemDynamic < Test::Unit::TestCase
+  def setup
+    @gem = SpinelMrbgem::Rubygem.new(Fixtures.lively_spec)
+  end
+
+  def test_the_classes_leave_out_a_module_that_is_still_to_autoload
+    assert_equal %w[Lively Lively::Error Lively::Greeter], @gem.classes.map(&:path)
+  end
+
+  def test_the_members_name_the_methods_each_class_defines_once_the_gem_is_required
+    members = @gem.members
+    assert_equal %w[each_char_of fail! label name say_bye say_hello table twin], members["Lively::Greeter"][0]
+    assert_equal [], members["Lively::Greeter"][1]
+    assert_equal [[], []], members["Lively"]
+    assert_not_include members.keys, "Lively::Error"
+  end
+
+  def test_the_gems_to_load_are_whole_gems_less_those_spinel_has_a_package_of
+    Dir.mktmpdir do |packages|
+      assert_equal [[Fixtures::LIVELY, ["lib"]]], @gem.dynamic_gems(packages)
+      FileUtils.mkdir_p(File.join(packages, "lively"))
+      assert_equal [], @gem.dynamic_gems(packages)
+    end
+  end
+end

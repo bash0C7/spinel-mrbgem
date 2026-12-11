@@ -26,6 +26,14 @@ module SpinelMrbgem
       @bin = bin
     end
 
+    #: () -> String
+    def root
+      path = @bin.include?("/") ? File.expand_path(@bin) : ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).map { File.join(_1, @bin) }.find { File.executable?(_1) }
+      raise Error, "spinel not found: #{@bin}" unless path
+      [File.dirname(path), File.expand_path("..", File.dirname(path))].find { File.file?(File.join(_1, "lib", "spinel_rt.h")) } or
+        raise Error, "#{path} has no lib/spinel_rt.h beside it or in its parent directory"
+    end
+
     # Compiles +kernel+ into a library named +name+ exporting +entries+ (`Mod.method`). +cc+ is the
     # build's C compiler; every spinel run gets it as `--cc=<cc>`, so spinel sizes Integer to that target.
     # A `require` also resolves in each directory of +includes+, and +rbs+ is a directory of RBS
